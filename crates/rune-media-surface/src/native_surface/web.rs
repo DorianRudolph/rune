@@ -580,6 +580,10 @@ impl NativeSurface {
             Source::Bytes(_) => {
                 Err("CPU ByteFrame native surfaces require the GPU renderer on web".into())
             }
+            #[cfg(not(target_feature = "atomics"))]
+            Source::GpuTexture(_) => {
+                Err("GPU texture native surfaces require the GPU renderer on web".into())
+            }
         };
 
         match result {

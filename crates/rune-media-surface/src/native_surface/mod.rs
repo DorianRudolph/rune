@@ -66,6 +66,10 @@ mod spv;
 mod spv_tests;
 #[cfg(test)]
 mod surface_tests;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
+mod texture;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod texture_tests;
 #[cfg(test)]
 mod transfer_tests;
 mod types;

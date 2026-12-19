@@ -506,6 +506,8 @@ impl SurfaceImporter {
             _ if frame.size.iter().any(|v| *v > max_dim) => {
                 return Err("video dimensions exceed this GPU device's texture limit".into());
             }
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
+            Source::GpuTexture(tex) => ([tex.0.clone(), tex.0.clone()], true, None),
             Source::Bytes(b) => {
                 if let Some(pool) = byte_rings {
                     let uploaded = pool.upload_frame(

@@ -346,8 +346,31 @@ impl WebVideoFrame {
     }
 }
 
+/// Wrapper storing a caller-owned `rune_gpu::Texture` inside [`Source::GpuTexture`].
+///
+/// On native targets `rune_gpu::Texture` is already `Send + Sync`. On single-threaded browser
+/// `wasm32-unknown-unknown` (without `atomics`), `WebGpuTexture` uses `Rc` internally; wrapping
+/// it here preserves `NativeSurface: Send + Sync` (matching `web::WebExternalImage`).
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
+pub(crate) struct GpuTextureSource(pub(crate) rune_gpu::Texture);
+
+// SAFETY: browser `wasm32-unknown-unknown` without `atomics` executes on a single thread; all
+// WebGPU texture handle clones, views, and drops occur on that thread.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", not(target_feature = "atomics")))]
+#[allow(unsafe_code)]
+unsafe impl Send for GpuTextureSource {}
+
+// SAFETY: browser `wasm32-unknown-unknown` without `atomics` executes on a single thread; no
+// concurrent cross-thread access to the `WebGpuTexture` handle can occur.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown", not(target_feature = "atomics")))]
+#[allow(unsafe_code)]
+unsafe impl Sync for GpuTextureSource {}
+
 pub(crate) enum Source {
     Bytes(ByteFrame),
+    /// Caller-owned 2D `rune_gpu::Texture` created on Rune's shared GPU device and sampled in place.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown", target_feature = "atomics")))]
+    GpuTexture(GpuTextureSource),
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     PixelBuffer(macos::PixelBuffer),
     #[cfg(target_os = "windows")]

@@ -321,7 +321,7 @@ pub(crate) fn copy_slot_bytes(textures: &[rune_gpu::Texture; 2]) -> (u64, u32) {
 }
 
 pub(super) fn needs_submit_tracking(imported: &Imported) -> bool {
-    if imported._lease.is_some() {
+    if imported._lease.is_some() || imported.frame.release.is_some() {
         return true;
     }
     #[cfg(any(target_os = "macos", target_os = "ios"))]

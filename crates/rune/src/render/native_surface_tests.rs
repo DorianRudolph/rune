@@ -752,3 +752,209 @@ fn p010_byte_frames_render_on_default_wgpu_device() {
         }
     }
 }
+
+on_each_backend!(
+    gpu_texture_surface_composites_under_rune_ui_and_updates_in_place,
+    gpu_texture_surface_composites_under_rune_ui_and_updates_in_place_on_metal,
+    gpu_texture_surface_composites_under_rune_ui_and_updates_in_place_on
+);
+fn gpu_texture_surface_composites_under_rune_ui_and_updates_in_place_on(gpu: Gpu) {
+    let clear_tex = |tex: &rune_gpu::Texture, color: rune_gpu::Color| {
+        let view = tex.create_view(&Default::default());
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        {
+            let _pass = enc.begin_render_pass(&rune_gpu::RenderPassDescriptor {
+                label: Some("gpu-tex-ui-clear"),
+                color_attachments: &[Some(rune_gpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: rune_gpu::Operations {
+                        load: rune_gpu::LoadOp::Clear(color),
+                        store: rune_gpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+        }
+        gpu.queue.submit([enc.finish()]);
+    };
+
+    let surface = NativeSurface::new();
+    let canvas_tex = gpu.device.create_texture(&rune_gpu::TextureDescriptor {
+        label: Some("shared-gpu-canvas"),
+        size: rune_gpu::Extent3d {
+            width: 32,
+            height: 24,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: rune_gpu::TextureDimension::D2,
+        format: rune_gpu::TextureFormat::Rgba8UnormSrgb,
+        usage: rune_gpu::TextureUsages::RENDER_ATTACHMENT | rune_gpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+
+    // Frame 1: render asymmetric midtone linear color into the shared GPU canvas texture.
+    let lin1 = [0.20f32, 0.50, 0.80];
+    clear_tex(
+        &canvas_tex,
+        rune_gpu::Color {
+            r: f64::from(lin1[0]),
+            g: f64::from(lin1[1]),
+            b: f64::from(lin1[2]),
+            a: 1.0,
+        },
+    );
+    surface
+        .push_gpu_texture(canvas_tex.clone(), ColorInfo::default(), 1)
+        .unwrap();
+
+    // Rune UI tree: GPU canvas underneath + semi-transparent red overlay + opaque border on top.
+    fn view(s: &NativeSurface, _: &mut Cx<NativeSurface>) -> El {
+        el().size(32.0, 24.0)
+            .fill(crate::Color::srgb_u8(0, 0, 255))
+            .native_surface(s, SurfaceFit::Fill)
+            .border(1.0, crate::Color::srgb_u8(20, 20, 20))
+            .child(
+                el().size(12.0, 12.0)
+                    .fill(crate::Color::srgba_u8(255, 0, 0, 128)),
+            )
+    }
+
+    let mut rt = Runtime::new(surface.clone(), view, (32.0, 24.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+    let target = Offscreen::new(&gpu.device, 32, 24);
+    let srgb_blend = OFFSCREEN_FORMAT == rune_gpu::TextureFormat::Rgba8Unorm
+        || OFFSCREEN_FORMAT == rune_gpu::TextureFormat::Bgra8Unorm;
+
+    let blend_over = |src_srgb: [u8; 3], a: f32, dst_lin: [f32; 3]| -> [u8; 4] {
+        if srgb_blend {
+            let dst = dst_lin.map(srgb_u8);
+            [
+                (src_srgb[0] as f32 * a + dst[0] as f32 * (1.0 - a)).round() as u8,
+                (src_srgb[1] as f32 * a + dst[1] as f32 * (1.0 - a)).round() as u8,
+                (src_srgb[2] as f32 * a + dst[2] as f32 * (1.0 - a)).round() as u8,
+                255,
+            ]
+        } else {
+            let src_lin = src_srgb.map(|c| crate::native_surface::linear(c as f32 / 255.0, crate::native_surface::Transfer::Srgb));
+            [
+                srgb_u8(src_lin[0] * a + dst_lin[0] * (1.0 - a)),
+                srgb_u8(src_lin[1] * a + dst_lin[1] * (1.0 - a)),
+                srgb_u8(src_lin[2] * a + dst_lin[2] * (1.0 - a)),
+                255,
+            ]
+        }
+    };
+
+    let px_at = |buf: &[u8], x: usize, y: usize| -> [u8; 4] {
+        let i = (y * 32 + x) * 4;
+        [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+    };
+
+    let render_frame = |rt: &mut Runtime<NativeSurface>, renderer: &mut Renderer| -> Vec<u8> {
+        renderer.prepare(&gpu.device, &gpu.queue, &mut rt.text.atlas, &rt.instances, (32, 24));
+        renderer.prepare_surfaces(&gpu.device, &gpu.queue, &rt.surfaces, (32, 24));
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        renderer.draw(&mut enc, &target.view, [0.0; 4]);
+        target.copy(&mut enc);
+        renderer.submit(&gpu.queue, enc);
+        target.read(&gpu.device)
+    };
+
+    let p1 = render_frame(&mut rt, &mut renderer);
+    let bg1 = px_at(&p1, 24, 16);
+    let want_bg1 = [srgb_u8(lin1[0]), srgb_u8(lin1[1]), srgb_u8(lin1[2]), 255];
+    for c in 0..4 {
+        assert!(
+            bg1[c].abs_diff(want_bg1[c]) <= 1,
+            "frame 1 uncovered canvas ch {c}: got {bg1:?}, want {want_bg1:?}"
+        );
+    }
+    assert_eq!(px_at(&p1, 31, 23), [20, 20, 20, 255], "opaque border must paint over GPU canvas");
+    let overlay_a = 128.0 / 255.0;
+    let ov1 = px_at(&p1, 6, 6);
+    let want_ov1 = blend_over([255, 0, 0], overlay_a, lin1);
+    for c in 0..4 {
+        assert!(
+            ov1[c].abs_diff(want_ov1[c]) <= 2,
+            "frame 1 Rune overlay over GPU canvas ch {c}: got {ov1:?}, want {want_ov1:?}"
+        );
+    }
+
+    // Frame 2: overwrite the SAME GPU texture handle and push with frame_id = 2.
+    let lin2 = [0.10f32, 0.85, 0.30];
+    clear_tex(
+        &canvas_tex,
+        rune_gpu::Color {
+            r: f64::from(lin2[0]),
+            g: f64::from(lin2[1]),
+            b: f64::from(lin2[2]),
+            a: 1.0,
+        },
+    );
+    surface
+        .push_gpu_texture(canvas_tex.clone(), ColorInfo::default(), 2)
+        .unwrap();
+    rt.frame(0.016);
+    let p2 = render_frame(&mut rt, &mut renderer);
+    let bg2 = px_at(&p2, 24, 16);
+    let want_bg2 = [srgb_u8(lin2[0]), srgb_u8(lin2[1]), srgb_u8(lin2[2]), 255];
+    for c in 0..4 {
+        assert!(
+            bg2[c].abs_diff(want_bg2[c]) <= 1,
+            "frame 2 updated GPU canvas ch {c}: got {bg2:?}, want {want_bg2:?}"
+        );
+    }
+    let ov2 = px_at(&p2, 6, 6);
+    let want_ov2 = blend_over([255, 0, 0], overlay_a, lin2);
+    for c in 0..4 {
+        assert!(
+            ov2[c].abs_diff(want_ov2[c]) <= 2,
+            "frame 2 Rune overlay over updated GPU canvas ch {c}: got {ov2:?}, want {want_ov2:?}"
+        );
+    }
+
+    // Frame 3: semi-transparent straight-alpha GPU texture composites cleanly over Rune's blue
+    // background fill underneath AND underneath Rune's red overlay child on top.
+    let alpha_tex = gpu.device.create_texture(&rune_gpu::TextureDescriptor {
+        label: Some("shared-gpu-alpha-canvas"),
+        size: rune_gpu::Extent3d {
+            width: 32,
+            height: 24,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: rune_gpu::TextureDimension::D2,
+        format: rune_gpu::TextureFormat::Rgba8Unorm,
+        usage: rune_gpu::TextureUsages::RENDER_ATTACHMENT | rune_gpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    // Straight-alpha green (0, 255, 0) at 50% alpha (128/255) over opaque blue (0, 0, 255).
+    clear_tex(
+        &alpha_tex,
+        rune_gpu::Color {
+            r: 0.0,
+            g: 1.0,
+            b: 0.0,
+            a: f64::from(overlay_a),
+        },
+    );
+    surface
+        .push_gpu_texture(alpha_tex, ColorInfo::default(), 3)
+        .unwrap();
+    rt.frame(0.032);
+    let p3 = render_frame(&mut rt, &mut renderer);
+    let blend_bg = px_at(&p3, 24, 16);
+    let want_blend = blend_over([0, 255, 0], overlay_a, [0.0, 0.0, 1.0]);
+    for c in 0..4 {
+        assert!(
+            blend_bg[c].abs_diff(want_blend[c]) <= 2,
+            "frame 3 straight-alpha GPU texture over blue Rune fill ch {c}: got {blend_bg:?}, want {want_blend:?}"
+        );
+    }
+}
