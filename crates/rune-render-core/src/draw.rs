@@ -512,11 +512,14 @@ impl Renderer {
                         compact_start, compact_end, style_block, is_lcd, unfaded, ..
                     } => {
                         let Some(cg) = compact_active else { return };
-                        let run_unfaded = unfaded
-                            && (!sp_blocks.1
-                                || cg.plan.glyphs[compact_start as usize..compact_end as usize]
-                                    .iter()
-                                    .all(|g| self.uploads.spatial_slot_allows_unfaded((g.style_index >> 8) as u16)));
+                        let run_unfaded = compact_run_allows_unfaded(
+                            unfaded,
+                            sp_blocks.1,
+                            &cg.plan.glyphs,
+                            compact_start,
+                            compact_end,
+                            |slot| self.uploads.spatial_slot_allows_unfaded(slot),
+                        );
                         let compact_pipe = if is_lcd {
                             if is_lcd_pass { cg.lcd_pipeline_for_run(format, run_unfaded) } else { cg.lcd_gray_pipeline_for(format) }
                         } else {
@@ -791,4 +794,57 @@ fn set_pipeline_preserving_style_block(
         state.bound_style_block = None;
     }
     true
+}
+
+/// Returns whether a compact glyph run can safely use the unfaded fast-path pipeline.
+///
+/// When spatial scroll blocks are active (`has_spatial_blocks`), every glyph's spatial slot in the
+/// run must allow unfaded drawing. After `CompactGpuSync::SyncedIdle` releases the CPU glyph
+/// shadow (`glyphs.is_empty()`), we conservatively fall back to the general compact pipeline
+/// instead of indexing past the released slice.
+#[inline]
+fn compact_run_allows_unfaded(
+    unfaded: bool,
+    has_spatial_blocks: bool,
+    glyphs: &[CompactGlyphInstance],
+    compact_start: u32,
+    compact_end: u32,
+    slot_allows_unfaded: impl Fn(u16) -> bool,
+) -> bool {
+    unfaded
+        && (!has_spatial_blocks
+            || glyphs
+                .get(compact_start as usize..compact_end as usize)
+                .is_some_and(|slice| {
+                    slice
+                        .iter()
+                        .all(|g| slot_allows_unfaded((g.style_index >> 8) as u16))
+                }))
+}
+
+#[cfg(test)]
+mod compact_unfaded_tests {
+    use super::*;
+
+    fn glyph_with_spatial_slot(slot: u16) -> CompactGlyphInstance {
+        CompactGlyphInstance {
+            rect: [0.0, 0.0, 8.0, 12.0],
+            uv_origin: [0, 0],
+            style_index: u32::from(slot) << 8,
+        }
+    }
+
+    #[test]
+    fn allows_unfaded_falls_back_cleanly_after_idle_payload_release() {
+        let glyphs = vec![glyph_with_spatial_slot(1); 20];
+        assert!(compact_run_allows_unfaded(true, true, &glyphs, 0, 20, |slot| slot == 1));
+        assert!(!compact_run_allows_unfaded(true, true, &glyphs, 0, 20, |slot| slot == 2));
+        assert!(!compact_run_allows_unfaded(false, false, &glyphs, 0, 20, |_| true));
+
+        // Simulate `CompactGpuSync::SyncedIdle` after `CompactGlyphPlan::release_cpu_payload()`:
+        // `plan.glyphs` is empty while `plan.runs` still references `0..20` in the GPU buffer.
+        let released: &[CompactGlyphInstance] = &[];
+        assert!(compact_run_allows_unfaded(true, false, released, 0, 20, |_| false));
+        assert!(!compact_run_allows_unfaded(true, true, released, 0, 20, |_| true));
+    }
 }
