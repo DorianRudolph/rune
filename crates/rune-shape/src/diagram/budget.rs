@@ -65,6 +65,10 @@ pub struct PathBudget {
     pub max_record_texels: usize,
     /// Minimum `[u32; 4]` texels kept free inside the shared outline store for text glyphs.
     pub min_store_headroom_texels: usize,
+    /// Permit self-intersecting / touching non-zero-winding contours (such as TrueType math
+    /// glyphs from Computer Modern / KaTeX) to compile directly into Windfoil GPU outlines
+    /// instead of falling back to ear-clipping triangulation.
+    pub allow_self_intersection: bool,
 }
 
 impl PathBudget {
@@ -76,6 +80,7 @@ impl PathBudget {
         max_projected_area_px: 512.0 * 512.0,
         max_record_texels: 4_096,
         min_store_headroom_texels: 65_536,
+        allow_self_intersection: false,
     };
 
     #[inline]
@@ -108,6 +113,12 @@ impl PathBudget {
         self
     }
 
+    #[inline]
+    pub const fn with_allow_self_intersection(mut self, allow_self_intersection: bool) -> Self {
+        self.allow_self_intersection = allow_self_intersection;
+        self
+    }
+
     /// Effective per-record texel limit, always bounded by the 16-bit local offset ceiling.
     #[inline]
     pub const fn effective_max_record_texels(&self) -> usize {
@@ -131,6 +142,7 @@ impl Hash for PathBudget {
         canonical_f32_bits(self.max_projected_area_px).hash(state);
         self.max_record_texels.hash(state);
         self.min_store_headroom_texels.hash(state);
+        self.allow_self_intersection.hash(state);
     }
 }
 

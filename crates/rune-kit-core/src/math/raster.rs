@@ -470,6 +470,15 @@ pub(super) fn walk_display_list<B: RasterBackend>(
     Some(())
 }
 
+/// Windfoil outline budget for KaTeX TrueType math glyphs & paths: Computer Modern glyphs
+/// routinely contain touching/self-intersecting non-zero-winding contours (e.g. `\gamma`,
+/// `\mathcal{A}`), which Windfoil's analytic shader evaluates natively without ear-clipping.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+const MATH_PATH_BUDGET: rune::PathBudget = rune::PathBudget::DEFAULT
+    .with_allow_self_intersection(true)
+    .with_max_curves_per_band(96)
+    .with_max_projected_area_px(1024.0 * 1024.0);
+
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn build_vector_native(
     dl: &DisplayList<'_>,
@@ -529,7 +538,7 @@ fn build_vector_native(
                         spec.clone(),
                         [gx, gy],
                         resolve_shape_color(*color, default_ink),
-                        rune::PathBudget::DEFAULT,
+                        MATH_PATH_BUDGET,
                     );
                 }
             }
@@ -649,7 +658,7 @@ fn build_vector_native(
                         rune::DiagramPathSpec::new(cmds),
                         [ox, oy],
                         col,
-                        rune::PathBudget::DEFAULT,
+                        MATH_PATH_BUDGET,
                     );
                 }
             }
@@ -733,5 +742,50 @@ pub(super) fn rasterize(dl: &DisplayList<'_>, body_pt: f32, ink: Color, scale: f
             margin_pt: RASTER_MARGIN_PT,
             byte_len,
         })
+    }
+}
+
+#[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_katex_glyphs_compile_within_math_path_budget() {
+        let store = load_font_store_from_deflate(KATEX_FONTS_PACK_DEFLATE).expect("font pack");
+        let faces = FontFaces::new(&store);
+        let mut scratch = GlyphScratch::new();
+        let mut total_glyphs = 0usize;
+        let mut failures: Vec<(String, u16, rune::PathFallbackReason)> = Vec::new();
+
+        for (idx, name) in FONT_NAMES.iter().enumerate() {
+            let face = faces.at(idx).expect("katex face");
+            let num_glyphs = face.font.maxp().map(|m| m.num_glyphs).unwrap_or(0);
+            let outline_scale = 16.0 / face.units_per_em;
+            for gid_u16 in 1..num_glyphs {
+                let gid = GlyphId::new(gid_u16);
+                let mut pen = DiagramPathPen { cmds: Vec::new() };
+                if face
+                    .font
+                    .outline_glyph_scaled(gid, &[], outline_scale, &mut scratch, &mut pen)
+                    .is_err()
+                    || pen.cmds.is_empty()
+                {
+                    continue;
+                }
+                total_glyphs += 1;
+                let spec = rune::DiagramPathSpec::new(pen.cmds);
+                let xform = rune::DiagramPathTransform::Uniform2D { scale: 2.0 };
+                if let Err(reason) = rune::text::outline::compile_diagram_path(&spec, xform, &MATH_PATH_BUDGET) {
+                    failures.push(((*name).to_owned(), gid_u16, reason));
+                }
+            }
+        }
+        assert!(total_glyphs > 2000, "expected full 20-font KaTeX pack, got {total_glyphs}");
+        assert!(
+            failures.is_empty(),
+            "{} KaTeX glyphs exceeded MATH_PATH_BUDGET: {:?}",
+            failures.len(),
+            &failures[..failures.len().min(10)]
+        );
     }
 }

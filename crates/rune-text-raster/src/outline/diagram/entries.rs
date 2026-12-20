@@ -170,6 +170,9 @@ impl DiagramPathCache {
             budget.effective_max_record_texels(),
         );
         let entry = self.rejected.get_mut(idx)?;
+        if entry.reason == PathFallbackReason::SelfIntersecting && budget.allow_self_intersection {
+            return None;
+        }
         if entry.budget_sig.is_none() || entry.budget_sig == Some(sig) {
             self.clock = self.clock.wrapping_add(1);
             entry.last_used = self.clock;

@@ -164,6 +164,7 @@ impl<'a> Reader<'a> {
             max_projected_area_px,
             max_record_texels,
             min_store_headroom_texels,
+            allow_self_intersection: false,
         })
     }
 

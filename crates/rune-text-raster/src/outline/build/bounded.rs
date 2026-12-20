@@ -85,7 +85,7 @@ pub fn build_bounded_closed(
     }
     let (r, inv_h, mut buckets, max_curves_in_band, texel_count) =
         bin_bands_bounded(&elements, bbox[1], bbox[3], budget)?;
-    if has_self_intersection(&contours) {
+    if !budget.allow_self_intersection && has_self_intersection(&contours) {
         return Err(PathFallbackReason::SelfIntersecting);
     }
     if area.abs() <= 1.0e-9 {
