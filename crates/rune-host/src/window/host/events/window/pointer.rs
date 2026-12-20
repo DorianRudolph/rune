@@ -54,6 +54,19 @@ fn drain_wayland_serial(wayland: bool, window: &Window) {
     let _ = (wayland, window);
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[inline]
+fn current_native_pointer_telemetry() -> Option<crate::el::PointerTelemetry> {
+    #[cfg(target_os = "windows")]
+    {
+        crate::platform::win32::touch_input::current_promoted_telemetry()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::window::macos::current_pointer_telemetry()
+    }
+}
+
 impl Host {
     #[doc(hidden)] pub fn drops_promoted_touch(&mut self, event: &WindowEvent) -> bool {
         if self.win.is_none() { return true; }
@@ -85,6 +98,10 @@ impl Host {
         if crate::platform::win32::touch_input::current_promoted_source()
             != crate::platform::win32::touch_input::PromotedSource::Mouse
         {
+            return false;
+        }
+        #[cfg(target_os = "macos")]
+        if crate::window::macos::current_pointer_telemetry().is_some() {
             return false;
         }
         true
@@ -141,13 +158,13 @@ impl Host {
             crate::platform::wayland::pointer::note_window_motion(&l.window, position.x, position.y);
         }
         drain_wayland_serial(self.wayland, &l.window);
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         let prev_telemetry = app.rt_mut().replace_pointer_telemetry(if verified_mouse {
             None
         } else {
-            crate::platform::win32::touch_input::current_promoted_telemetry()
+            current_native_pointer_telemetry()
         });
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         let _ = verified_mouse;
         let (redraw, drag_out) = cursor_moved_physical_core(
             app,
@@ -156,7 +173,7 @@ impl Host {
             position.x,
             position.y,
         );
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         let _ = app.rt_mut().replace_pointer_telemetry(prev_telemetry);
         // Deferred mouse drags on Linux cross the drag threshold during motion while the
         // original press serial is still current on Wayland.
@@ -314,9 +331,9 @@ impl Host {
         }
         let _activation = pressed
             .then(|| crate::input::press_activation::scope(crate::input::press_activation::for_window(&l.window)));
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         let prev_telemetry = app.rt_mut().replace_pointer_telemetry(
-            crate::platform::win32::touch_input::current_promoted_telemetry(),
+            current_native_pointer_telemetry(),
         );
         let mapped_button = pointer_button(button);
         let mut dispatched = false;
@@ -392,7 +409,7 @@ impl Host {
             }
             ButtonTarget::OffPlane => {}
         }
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         let _ = app.rt_mut().replace_pointer_telemetry(prev_telemetry);
         if button == MouseButton::Left && !pressed {
             self.control_click = false;

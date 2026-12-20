@@ -37,6 +37,43 @@ pub struct MacosImeDocument {
     pub start_offset: usize,
 }
 
+/// Raw AppKit tablet telemetry captured for a macOS pointer or tablet event
+/// (`NSEventType::TabletPoint`, `NSEventType::TabletProximity`, or a mouse event carrying
+/// `NSEventSubtype::TabletPoint`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MacosTabletSample {
+    /// Stable stylus/tablet identifier (`uniqueID` from proximity when non-zero, else `deviceID`).
+    pub pointer_id: u64,
+    /// Normalized contact pressure in `[0.0, 1.0]` (`NSEvent.pressure`).
+    pub pressure: f32,
+    /// Raw AppKit horizontal tilt in `[-1.0, 1.0]` (`NSEvent.tilt.x`; `+1.0` tilts right, `+X`).
+    pub tilt_x: f32,
+    /// Raw AppKit vertical tilt in `[-1.0, 1.0]` (`NSEvent.tilt.y`; `+1.0` tilts up in Cocoa coords).
+    pub tilt_y: f32,
+    /// Clockwise barrel rotation in degrees (`NSEvent.rotation`).
+    pub rotation: f32,
+    /// Normalized barrel / airbrush wheel tangential pressure in `[-1.0, 1.0]`
+    /// (`NSEvent.tangentialPressure`), when reported.
+    pub tangential_pressure: Option<f32>,
+    /// Raw `NSEvent.buttonMask` bits (`bit 0 = tip`, `bit 1 = lower side`, `bit 2 = upper side`).
+    pub button_mask: u32,
+    /// Whether the inverted eraser end (`NSPointingDeviceTypeEraser`) is active.
+    pub eraser: bool,
+    /// Whether the primary stylus barrel / side button is held.
+    pub barrel: bool,
+}
+
+/// Pointer source and optional AppKit tablet telemetry of the macOS `NSEvent` currently
+/// dispatching a `WindowEvent::CursorMoved` or `WindowEvent::MouseInput`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum MacosPointerSample {
+    /// Ordinary mouse, trackpad, or tablet cursor puck.
+    #[default]
+    Mouse,
+    /// Stylus pen or inverted eraser with AppKit tablet telemetry.
+    Pen(MacosTabletSample),
+}
+
 /// Result returned by a [`MacosA11yViewHandler`] callback on `RuneView`.
 #[cfg(target_os = "macos")]
 #[derive(Debug)]
@@ -472,6 +509,19 @@ pub fn current_event_is_first_mouse() -> bool {
     #[cfg(not(all(target_os = "macos", feature = "macos")))]
     {
         false
+    }
+}
+
+/// Returns the macOS pointer/tablet telemetry paired with the `WindowEvent::CursorMoved` or
+/// `WindowEvent::MouseInput` currently dispatching on the AppKit main thread, if any.
+pub fn current_pointer_sample() -> Option<MacosPointerSample> {
+    #[cfg(all(target_os = "macos", feature = "macos"))]
+    {
+        crate::macos::tablet::current_pointer_sample()
+    }
+    #[cfg(not(all(target_os = "macos", feature = "macos")))]
+    {
+        None
     }
 }
 

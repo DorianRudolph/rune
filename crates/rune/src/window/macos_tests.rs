@@ -201,3 +201,180 @@ fn macos_intel_deferral_only_applies_to_auto_mode() {
         }
     }
 }
+
+#[test]
+fn macos_tablet_sample_maps_to_w3c_pen_telemetry_and_flips_cocoa_y_tilt() {
+    use winit::platform::macos::{MacosPointerSample, MacosTabletSample};
+
+    assert_eq!(super::macos_pointer_sample_to_telemetry(MacosPointerSample::Mouse), None);
+
+    let pen = MacosPointerSample::Pen(MacosTabletSample {
+        pointer_id: 0x1234_5678,
+        pressure: 0.75,
+        tilt_x: 0.5,
+        tilt_y: 0.25, // Cocoa +Y up -> W3C -Y (tilted away/up).
+        rotation: -30.0,
+        tangential_pressure: Some(-0.4),
+        button_mask: 0b11,
+        eraser: true,
+        barrel: true,
+    });
+    let tel = super::macos_pointer_sample_to_telemetry(pen).expect("pen telemetry");
+    assert_eq!(tel.kind, crate::PointerKind::Pen);
+    assert_eq!(tel.id, 0x1234_5678);
+    let m = tel.metrics.expect("pen metrics");
+    assert_eq!(m.pressure, Some(0.75));
+    assert!((m.tilt_x - 45.0).abs() < 1e-4);
+    assert!((m.tilt_y - (-22.5)).abs() < 1e-4);
+    assert!((m.twist - 330.0).abs() < 1e-4);
+    assert_eq!(m.tangential_pressure, Some(-0.4));
+    assert!(m.eraser);
+    assert!(m.barrel);
+
+    // Non-finite and out-of-range inputs are sanitized cleanly.
+    let bad = MacosPointerSample::Pen(MacosTabletSample {
+        pointer_id: 9,
+        pressure: 2.5,
+        tilt_x: f32::NAN,
+        tilt_y: -2.0,
+        rotation: f32::INFINITY,
+        tangential_pressure: Some(f32::NAN),
+        button_mask: 0,
+        eraser: false,
+        barrel: false,
+    });
+    let bad_tel = super::macos_pointer_sample_to_telemetry(bad).expect("sanitized pen telemetry");
+    let bm = bad_tel.metrics.expect("metrics");
+    assert_eq!(bm.pressure, Some(1.0));
+    assert_eq!(bm.tilt_x, 0.0);
+    assert_eq!(bm.tilt_y, 90.0);
+    assert_eq!(bm.twist, 0.0);
+    assert_eq!(bm.tangential_pressure, None);
+}
+
+#[test]
+fn macos_tablet_telemetry_preserves_all_button_ids_and_stationary_metrics_updates() {
+    use crate::{Cx, Drag, El, Env, Phase, PointerButton, PointerKind, PointerMetrics, Runtime, el};
+    use winit::platform::macos::{MacosPointerSample, MacosTabletSample};
+
+    #[derive(Default)]
+    struct State {
+        moves: Vec<(PointerKind, Option<PointerMetrics>)>,
+        drags: Vec<(PointerButton, Phase, PointerKind, Option<PointerMetrics>)>,
+    }
+
+    fn view(_: &State, _: &mut Cx<State>) -> El {
+        el().size(200.0, 200.0)
+            .pointer_buttons([
+                PointerButton::Secondary,
+                PointerButton::Middle,
+                PointerButton::Back,
+                PointerButton::Forward,
+                PointerButton::Other(5),
+            ])
+            .on_pointer_move_local(|s: &mut State, p, _| {
+                s.moves.push((p.pointer_kind(), p.metrics()));
+            })
+            .on_drag(|s: &mut State, d: &mut Drag, tx| {
+                s.drags.push((tx.button(), d.phase, d.pointer_kind(), d.metrics()));
+            })
+    }
+
+    let mut rt = Runtime::new(State::default(), view, (200.0, 200.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+
+    // 1. Hover move with pen telemetry, then stationary barrel-button toggle at same (x, y).
+    let hover1 = super::macos_pointer_sample_to_telemetry(MacosPointerSample::Pen(
+        MacosTabletSample {
+            pointer_id: 7,
+            pressure: 0.0,
+            tilt_x: 0.1,
+            tilt_y: -0.2,
+            rotation: 15.0,
+            tangential_pressure: None,
+            button_mask: 0,
+            eraser: false,
+            barrel: false,
+        },
+    ))
+    .unwrap();
+    let hover2 = super::macos_pointer_sample_to_telemetry(MacosPointerSample::Pen(
+        MacosTabletSample {
+            pointer_id: 7,
+            pressure: 0.0,
+            tilt_x: 0.1,
+            tilt_y: -0.2,
+            rotation: 15.0,
+            tangential_pressure: None,
+            button_mask: 0x2,
+            eraser: false,
+            barrel: true,
+        },
+    ))
+    .unwrap();
+
+    let prev = rt.core_mut().replace_pointer_telemetry(Some(hover1));
+    rt.pointer_move(60.0, 60.0);
+    let _ = rt.core_mut().replace_pointer_telemetry(Some(hover2));
+    rt.pointer_move(60.0, 60.0);
+    let _ = rt.core_mut().replace_pointer_telemetry(prev);
+    rt.frame(1.0 / 60.0);
+
+    assert_eq!(rt.state.moves.len(), 2, "stationary barrel change must not be coalesced");
+    assert_eq!(rt.state.moves[0].0, PointerKind::Pen);
+    assert!(!rt.state.moves[0].1.unwrap().barrel);
+    assert!(rt.state.moves[1].1.unwrap().barrel);
+
+    // 2. Every mouse/pen button ID is preserved alongside Pen telemetry.
+    let buttons = [
+        PointerButton::Primary,
+        PointerButton::Secondary,
+        PointerButton::Middle,
+        PointerButton::Back,
+        PointerButton::Forward,
+        PointerButton::Other(5),
+        PointerButton::Other(9),
+    ];
+    for (idx, &btn) in buttons.iter().enumerate() {
+        rt.state.drags.clear();
+        let sample = super::macos_pointer_sample_to_telemetry(MacosPointerSample::Pen(
+            MacosTabletSample {
+                pointer_id: 7,
+                pressure: 0.5,
+                tilt_x: 0.0,
+                tilt_y: 0.0,
+                rotation: 0.0,
+                tangential_pressure: None,
+                button_mask: 0x1,
+                eraser: idx == 0,
+                barrel: btn == PointerButton::Secondary,
+            },
+        ))
+        .unwrap();
+        let prev = rt.core_mut().replace_pointer_telemetry(Some(sample));
+        match btn {
+            PointerButton::Primary => {
+                rt.pointer_down(80.0, 80.0);
+                rt.pointer_up(80.0, 80.0);
+            }
+            PointerButton::Secondary => {
+                rt.secondary_down(80.0, 80.0);
+                rt.secondary_up(80.0, 80.0);
+            }
+            other => {
+                rt.button_down(80.0, 80.0, other);
+                rt.button_up(80.0, 80.0, other);
+            }
+        }
+        let _ = rt.core_mut().replace_pointer_telemetry(prev);
+        rt.frame((idx as f64 + 2.0) / 60.0);
+
+        assert!(
+            rt.state.drags.iter().any(|(b, phase, kind, m)| {
+                *b == btn && *phase == Phase::Down && *kind == PointerKind::Pen && m.is_some()
+            }),
+            "expected Down drag for {btn:?}, got {:?}",
+            rt.state.drags
+        );
+    }
+}

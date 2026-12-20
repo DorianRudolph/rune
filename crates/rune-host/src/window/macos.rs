@@ -71,6 +71,40 @@ use crate::window::CpuFirst;
     if hidden || (idle && !trace_frames) { MacCpuPacing::Idle } else { MacCpuPacing::Backoff }
 }
 
+/// Converts a macOS AppKit [`winit::platform::macos::MacosPointerSample`] into Rune's sanitized
+/// W3C [`crate::el::PointerTelemetry`], returning `None` for ordinary mouse/trackpad/puck samples.
+///
+/// Maps AppKit `tilt.x` (`[-1.0, 1.0]`, `+X` right) to `[-90.0, 90.0]` degrees and negates AppKit
+/// `tilt.y` (Cocoa `+Y` up) into W3C `tilt_y` (`+Y` down).
+#[doc(hidden)] pub fn macos_pointer_sample_to_telemetry(
+    sample: winit::platform::macos::MacosPointerSample,
+) -> Option<crate::el::PointerTelemetry> {
+    let winit::platform::macos::MacosPointerSample::Pen(t) = sample else {
+        return None;
+    };
+    let tilt_x = if t.tilt_x.is_finite() { t.tilt_x.clamp(-1.0, 1.0) * 90.0 } else { 0.0 };
+    let tilt_y = if t.tilt_y.is_finite() { -t.tilt_y.clamp(-1.0, 1.0) * 90.0 } else { 0.0 };
+    let mut metrics = crate::PointerMetrics::new()
+        .with_pressure(t.pressure)
+        .with_tilt(tilt_x, tilt_y)
+        .with_twist(t.rotation)
+        .with_eraser(t.eraser)
+        .with_barrel(t.barrel);
+    if let Some(tp) = t.tangential_pressure {
+        metrics = metrics.with_tangential_pressure(tp);
+    }
+    Some(crate::el::PointerTelemetry::pen(t.pointer_id, Some(metrics)).sanitized())
+}
+
+/// Resolves optional pen telemetry for the macOS `NSEvent` currently dispatching a
+/// `WindowEvent::CursorMoved` or `WindowEvent::MouseInput`, returning `None` for ordinary mouse
+/// and trackpad events.
+#[cfg(target_os = "macos")]
+#[inline]
+#[doc(hidden)] pub fn current_pointer_telemetry() -> Option<crate::el::PointerTelemetry> {
+    winit::platform::macos::current_pointer_sample().and_then(macos_pointer_sample_to_telemetry)
+}
+
 #[cfg(target_os = "macos")]
 mod live {
     use std::sync::Arc;

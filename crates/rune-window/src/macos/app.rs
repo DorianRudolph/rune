@@ -475,6 +475,26 @@ impl RuneApplicationDelegate {
         self.maybe_queue_event(Event::WindowEvent { window_id, event });
     }
 
+    /// Dispatches a pointer/tablet `WindowEvent` paired 1:1 with its [`MacosPointerSample`],
+    /// preserving strict FIFO ordering even when reentrantly deferred onto the main run loop.
+    pub(crate) fn dispatch_pointer_event(
+        &self,
+        window_id: WindowId,
+        event: WindowEvent,
+        sample: crate::platform::macos::MacosPointerSample,
+    ) {
+        if !self.ivars().event_handler.in_use() {
+            let _guard = super::tablet::scope_pointer_sample(sample);
+            self.handle_event(Event::WindowEvent { window_id, event });
+        } else {
+            let this = self.retain();
+            self.ivars().run_loop.queue_closure(move || {
+                let _guard = super::tablet::scope_pointer_sample(sample);
+                this.handle_event(Event::WindowEvent { window_id, event });
+            });
+        }
+    }
+
     /// Dispatches a keyboard press event paired 1:1 with its per-key `KeyEventMetadata`,
     /// preserving strict FIFO ordering even when reentrantly deferred onto the main run loop.
     pub(crate) fn dispatch_keyboard_event(
@@ -757,6 +777,12 @@ unsafe extern "C-unwind" fn send_event(app_ptr: *mut NSApplication, sel: Sel, ev
     {
         // SAFETY: Both `app_ptr` and `ev_ptr` are non-null live AppKit instances passed by `objc_msgSend`.
         let (app, event) = unsafe { (&*app_ptr, &*ev_ptr) };
+
+        // Record AppKit tablet proximity transitions at app dispatch so pen/eraser identity is
+        // tracked immediately even before a RuneView is key or first responder.
+        if event.event_type() == NSEventType::TabletProximity {
+            let _ = super::tablet::record_proximity_event(event);
+        }
 
         // Track Fn (Globe) key transitions at app dispatch so hosted native first responders
         // cannot swallow `flagsChanged:` before `RuneView` sees it.

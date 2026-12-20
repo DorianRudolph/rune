@@ -437,6 +437,22 @@ unsafe extern "C-unwind" fn imp_pressure(this: *mut AnyObject, _cmd: Sel, ev: *m
     }
 }
 
+unsafe extern "C-unwind" fn imp_tablet_point(this: *mut AnyObject, _cmd: Sel, ev: *mut NSEvent) {
+    // SAFETY: Valid `RuneView` and `NSEvent` pointers on the main thread.
+    let (v, ev) = unsafe { (view_ref(this), ev.as_ref()) };
+    if let (Some(v), Some(ev)) = (v, ev) {
+        v.handle_tablet_point(ev);
+    }
+}
+
+unsafe extern "C-unwind" fn imp_tablet_proximity(this: *mut AnyObject, _cmd: Sel, ev: *mut NSEvent) {
+    // SAFETY: Valid `RuneView` and `NSEvent` pointers on the main thread.
+    let (v, ev) = unsafe { (view_ref(this), ev.as_ref()) };
+    if let (Some(v), Some(ev)) = (v, ev) {
+        v.handle_tablet_proximity(ev);
+    }
+}
+
 unsafe extern "C-unwind" fn imp_accepts_first_mouse(this: *mut AnyObject, _cmd: Sel, ev: *mut NSEvent) -> BOOL {
     // SAFETY: Valid `RuneView` and optional `NSEvent` pointers on the main thread.
     let (v, ev) = unsafe { (view_ref(this), ev.as_ref()) };
@@ -619,6 +635,8 @@ impl RuneView {
                     add_m!(b, sel!(rotateWithEvent:), imp_rotate, FnVEv, ENC_VOID_1);
                     add_m!(b, sel!(swipeWithEvent:), imp_swipe, FnVEv, ENC_VOID_1);
                     add_m!(b, sel!(pressureChangeWithEvent:), imp_pressure, FnVEv, ENC_VOID_1);
+                    add_m!(b, sel!(tabletPoint:), imp_tablet_point, FnVEv, ENC_VOID_1);
+                    add_m!(b, sel!(tabletProximity:), imp_tablet_proximity, FnVEv, ENC_VOID_1);
                     #[cfg(feature = "apple-private-apis")]
                     add_m!(b, sel!(_wantsKeyDownForEvent:), imp_yes_ev, unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut NSEvent) -> BOOL, ENC_BOOL_OBJ);
                     add_m!(b, sel!(acceptsFirstMouse:), imp_accepts_first_mouse, unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut NSEvent) -> BOOL, ENC_BOOL_OBJ);
@@ -896,6 +914,73 @@ impl RuneView {
 
     pub(crate) fn queue_event(&self, event: WindowEvent) {
         self.ivars().app_delegate.maybe_queue_window_event(self.window().id(), event);
+    }
+
+    pub(crate) fn queue_pointer_event(
+        &self,
+        event: WindowEvent,
+        sample: crate::platform::macos::MacosPointerSample,
+    ) {
+        self.ivars().app_delegate.dispatch_pointer_event(self.window().id(), event, sample);
+    }
+
+    fn handle_tablet_point(&self, event: &NSEvent) {
+        let Some(sample) = super::tablet::sample_from_tablet_point_event(event) else {
+            return;
+        };
+        let window_point = event.location_in_window();
+        let view_point = self.convert_point_from_view(window_point, None);
+        if !view_point.x.is_finite() || !view_point.y.is_finite() {
+            return;
+        }
+        let frame = self.frame();
+        let has_tablet_buttons = matches!(
+            sample,
+            crate::platform::macos::MacosPointerSample::Pen(t) if t.button_mask != 0
+        );
+        if (view_point.x.is_sign_negative()
+            || view_point.y.is_sign_negative()
+            || view_point.x > frame.size.width
+            || view_point.y > frame.size.height)
+            && NSEvent::pressed_mouse_buttons() == 0
+            && !has_tablet_buttons
+        {
+            return;
+        }
+        let position = LogicalPosition::new(view_point.x, view_point.y)
+            .to_physical::<f64>(self.scale_factor());
+        self.update_modifiers(event, false);
+        self.ivars().last_mouse_location.set(Some(physical_position_key(position)));
+        self.queue_pointer_event(WindowEvent::CursorMoved { device_id: DEVICE_ID, position }, sample);
+    }
+
+    fn handle_tablet_proximity(&self, event: &NSEvent) {
+        let Some(prox) = super::tablet::record_proximity_event(event) else {
+            return;
+        };
+        let Some(sample) = super::tablet::TabletProximityTracker::sample_for_proximity_enter(prox) else {
+            return;
+        };
+        let Some(win) = NSView::window(self) else {
+            return;
+        };
+        // SAFETY: `win` is a live `NSWindow` on the main thread.
+        let window_point: NSPoint = unsafe { msg_send![&*win, mouseLocationOutsideOfEventStream] };
+        let view_point = self.convert_point_from_view(window_point, None);
+        let bounds = self.bounds();
+        if !view_point.x.is_finite()
+            || !view_point.y.is_finite()
+            || view_point.x < bounds.origin.x
+            || view_point.y < bounds.origin.y
+            || view_point.x > bounds.origin.x + bounds.size.width
+            || view_point.y > bounds.origin.y + bounds.size.height
+        {
+            return;
+        }
+        let position = LogicalPosition::new(view_point.x, view_point.y)
+            .to_physical::<f64>(self.scale_factor());
+        self.ivars().last_mouse_location.set(Some(physical_position_key(position)));
+        self.queue_pointer_event(WindowEvent::CursorMoved { device_id: DEVICE_ID, position }, sample);
     }
 
     pub(crate) fn dispatch_keyboard_event(

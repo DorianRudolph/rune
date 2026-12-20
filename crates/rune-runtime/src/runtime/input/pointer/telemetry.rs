@@ -113,7 +113,7 @@ impl RuntimeCore {
 
     /// Replaces the scoped telemetry slot directly, returning the prior value.
     #[inline]
-    #[cfg_attr(not(any(target_os = "windows", target_arch = "wasm32")), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "windows", target_os = "macos", target_arch = "wasm32")), allow(dead_code))]
     #[doc(hidden)] pub fn replace_pointer_telemetry(
         &mut self,
         next: Option<PointerTelemetry>,

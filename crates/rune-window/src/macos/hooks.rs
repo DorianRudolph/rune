@@ -601,17 +601,14 @@ impl super::view::RuneView {
     }
 
     pub(crate) fn mouse_click(&self, event: &NSEvent, state: crate::event::ElementState) {
-        use crate::event::{MouseButton, WindowEvent};
-        let button = match event.button_number() {
-            0 => MouseButton::Left,
-            1 => MouseButton::Right,
-            2 => MouseButton::Middle,
-            3 => MouseButton::Back,
-            4 => MouseButton::Forward,
-            n => MouseButton::Other(n as u16),
-        };
+        use crate::event::WindowEvent;
+        let button = super::tablet::mouse_button_from_ns_event(event);
+        let sample = super::tablet::sample_from_mouse_event(event);
         self.update_modifiers(event, false);
-        self.queue_event(WindowEvent::MouseInput { device_id: super::DEVICE_ID, state, button });
+        self.queue_pointer_event(
+            WindowEvent::MouseInput { device_id: super::DEVICE_ID, state, button },
+            sample,
+        );
     }
 
     pub(crate) fn mouse_motion(&self, event: &NSEvent) {
@@ -643,13 +640,17 @@ impl super::view::RuneView {
             return;
         }
 
+        let sample = super::tablet::sample_from_mouse_event(event);
         self.update_modifiers(event, false);
         self.view_state()
             .last_mouse_location
             .set(Some(super::gestures::physical_position_key(position)));
-        self.queue_event(crate::event::WindowEvent::CursorMoved {
-            device_id: super::DEVICE_ID,
-            position,
-        });
+        self.queue_pointer_event(
+            crate::event::WindowEvent::CursorMoved {
+                device_id: super::DEVICE_ID,
+                position,
+            },
+            sample,
+        );
     }
 }

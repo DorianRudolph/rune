@@ -185,8 +185,18 @@ impl OverlayCore {
                     return;
                 };
                 #[cfg(target_os = "macos")]
-                if let Some(pointer) = core.native_pointer() { return core.native_moved(app, &pointer, x, y); }
+                let prev_telemetry = app.rt_mut().replace_pointer_telemetry(
+                    crate::window::macos::current_pointer_telemetry(),
+                );
+                #[cfg(target_os = "macos")]
+                if let Some(pointer) = core.native_pointer() {
+                    core.native_moved(app, &pointer, x, y);
+                    let _ = app.rt_mut().replace_pointer_telemetry(prev_telemetry);
+                    return;
+                }
                 core.cursor_moved(app, x, y);
+                #[cfg(target_os = "macos")]
+                let _ = app.rt_mut().replace_pointer_telemetry(prev_telemetry);
             }
             WindowEvent::CursorLeft { .. } if input_enabled => {
                 core.native_pointer_leave(app);
@@ -328,10 +338,14 @@ impl OverlayCore {
                 }
                 #[cfg(target_os = "macos")]
                 {
+                    let prev_telemetry = app.rt_mut().replace_pointer_telemetry(
+                        crate::window::macos::current_pointer_telemetry(),
+                    );
                     match core.native_pointer() {
                         Some(pointer) => core.native_left(app, &pointer, pressed),
                         None => core.left_edge(app, None, pressed, None),
                     }
+                    let _ = app.rt_mut().replace_pointer_telemetry(prev_telemetry);
                     if !pressed && let Some(panel) = &core.panel { panel.pointer_released(); }
                 }
                 #[cfg(not(target_os = "macos"))]
@@ -352,7 +366,13 @@ impl OverlayCore {
                     .then(|| core.live_window().map(|w| crate::input::press_activation::for_window(w)))
                     .flatten()
                     .map(crate::input::press_activation::scope);
+                #[cfg(target_os = "macos")]
+                let prev_telemetry = app.rt_mut().replace_pointer_telemetry(
+                    crate::window::macos::current_pointer_telemetry(),
+                );
                 core.native_button(app, crate::PointerButton::Secondary, state.is_pressed());
+                #[cfg(target_os = "macos")]
+                let _ = app.rt_mut().replace_pointer_telemetry(prev_telemetry);
                 if !core.dispatch_immediate_pointer(app) { core.release_frame_hold(); }
                 core.apply_input(app.rt());
             }
@@ -362,7 +382,13 @@ impl OverlayCore {
                     .flatten()
                     .map(crate::input::press_activation::scope);
                 let button = crate::window::pointer_button(button);
+                #[cfg(target_os = "macos")]
+                let prev_telemetry = app.rt_mut().replace_pointer_telemetry(
+                    crate::window::macos::current_pointer_telemetry(),
+                );
                 core.native_button(app, button, state.is_pressed());
+                #[cfg(target_os = "macos")]
+                let _ = app.rt_mut().replace_pointer_telemetry(prev_telemetry);
                 if !core.dispatch_immediate_pointer(app) { core.release_frame_hold(); }
                 core.apply_input(app.rt());
             }
