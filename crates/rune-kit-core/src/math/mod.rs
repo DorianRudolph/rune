@@ -249,14 +249,16 @@ impl<'a> std::borrow::Borrow<dyn MathKeyRef + 'a> for MathKey {
     }
 }
 
-/// A rendered math bitmap ready to paint, with monotonic identity for memo keys.
+/// A rendered math equation ready to paint (vector [`rune::Shape`] on native, [`Pixels`] on web),
+/// with monotonic identity for memo keys.
 #[derive(Clone)]
 pub(crate) struct RenderedMath {
     pub(crate) id: u64,
     pub(crate) pixels: Pixels,
+    pub(crate) shape: Option<Arc<rune::Shape>>,
     pub(crate) width_pt: f32,
     pub(crate) height_pt: f32,
-    /// The baseline below the bitmap's top edge, and the clear margin around the ink, in points.
+    /// The baseline below the equation's top edge, and the clear margin around the ink, in points.
     pub(crate) baseline_pt: f32,
     pub(crate) margin_pt: f32,
     byte_len: usize,
@@ -460,6 +462,7 @@ fn finish_job(key: MathKey, rendered: Option<raster::Rasterized>) {
         Some(r) => CacheEntry::Ready(RenderedMath {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             pixels: r.pixels,
+            shape: r.shape,
             width_pt: r.width_pt,
             height_pt: r.height_pt,
             baseline_pt: r.baseline_pt,
@@ -733,12 +736,20 @@ pub(crate) fn view(
     avail_width: Option<f32>,
     scroll_wide: bool,
 ) -> El {
-    let img = el()
-        .key("math")
-        .role("img")
-        .label(source.trim().to_owned())
-        .size(rendered.width_pt, rendered.height_pt)
-        .pixels(&rendered.pixels);
+    let img = if let Some(shape) = &rendered.shape {
+        rune::canvas((**shape).clone())
+            .key("math")
+            .role("img")
+            .label(source.trim().to_owned())
+            .size(rendered.width_pt, rendered.height_pt)
+    } else {
+        el()
+            .key("math")
+            .role("img")
+            .label(source.trim().to_owned())
+            .size(rendered.width_pt, rendered.height_pt)
+            .pixels(&rendered.pixels)
+    };
     let needs_scroll = match avail_width.filter(|w| w.is_finite() && *w >= 0.0) {
         Some(avail) => rendered.width_pt > avail,
         None => scroll_wide,

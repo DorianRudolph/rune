@@ -11,15 +11,25 @@ fn opt_pixels_eq(a: &Option<crate::pixels::Pixels>, b: &Option<crate::pixels::Pi
     }
 }
 
+#[inline]
+fn opt_shape_eq(a: &Option<std::sync::Arc<crate::Shape>>, b: &Option<std::sync::Arc<crate::Shape>>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(sa), Some(sb)) => std::sync::Arc::ptr_eq(sa, sb) || sa == sb,
+        _ => false,
+    }
+}
+
 fn same_bare_icon(a: &Option<Box<crate::text::BareIcon>>, b: &Option<Box<crate::text::BareIcon>>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(x), Some(y)) => {
-            let crate::text::BareIcon { size, gap, radius, image, replace, label, help } = y.as_ref();
+            let crate::text::BareIcon { size, gap, radius, image, shape, replace, label, help } = y.as_ref();
             x.size.to_bits() == size.to_bits()
                 && x.gap.to_bits() == gap.to_bits()
                 && x.radius.to_bits() == radius.to_bits()
                 && opt_pixels_eq(&x.image, image)
+                && opt_shape_eq(&x.shape, shape)
                 && x.replace == *replace
                 && x.label == *label
                 && x.help == *help

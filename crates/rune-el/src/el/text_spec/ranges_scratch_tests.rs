@@ -24,6 +24,7 @@ fn replaced_pill(start: u32, end: u32, label: &str) -> PillChip {
             gap: 0.0,
             radius: 0.0,
             image: None,
+            shape: None,
             replace: Some(Replace {
                 width: 12.0,
                 ascent: 10.0,

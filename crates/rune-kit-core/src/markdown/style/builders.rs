@@ -221,7 +221,7 @@ impl MarkdownStyle {
         [pts] table_fade(points: f32) => table_fade;
         /// Rasterisation pixel scale for display math fences (`math` feature): 2.0 by default; set to
         /// the window's device scale factor for 1:1 physical pixels on 1x, 1.5x and HiDPI screens.
-        [val] math_scale(scale: f32) => math_scale = if scale.is_finite() { scale.clamp(1.0, 3.0) } else { 2.0 };
+        [val] math_scale(scale: f32) => math_scale = if scale.is_finite() { scale.clamp(1.0, 6.0) } else { 2.0 };
         /// The space above and below a paragraph (0 and 12 points by default), collapsed with a
         /// neighbour's margin. List-item paragraphs keep their own spacing.
         ///

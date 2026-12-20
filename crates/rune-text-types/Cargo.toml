@@ -24,6 +24,7 @@ web-browser = ["full-raster", "dep:js-sys", "dep:wasm-bindgen"]
 [dependencies]
 rune-core = { workspace = true }
 rune-motion = { workspace = true }
+rune-shape = { workspace = true }
 rune-unicode = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]

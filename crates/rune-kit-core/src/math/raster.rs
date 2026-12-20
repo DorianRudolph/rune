@@ -9,6 +9,8 @@
 //!   RGBA against an 8 MiB LRU cache, preventing self-eviction / whole-cache wipes).
 //! - All geometry and dashes are clipped to canvas bounds with a hard dash cap (`MAX_DASHES`).
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use rune::{Color, Pixels};
@@ -16,24 +18,23 @@ use rune_font::{Cmap, FontRef, GlyphId, GlyphScratch};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use rune_font::OutlineSink;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-use rune_svg::Pixmap;
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-use rune_svg::aaa::{self, Rule};
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-use rune_svg::path_stroke::{PathBuf, PathBuilder, PathStroker, Stroke};
+use rune_svg::path_stroke::{PathBuf, PathBuilder, PathStroker, Segment, Stroke};
 
 use super::wire::{DisplayItem, DisplayList, PathCmd};
 
-/// Maximum bitmap width or height in physical pixels (safe on both native 8192 atlas and WebGL2 4096).
+/// Maximum bitmap width or height in physical pixels (used by web Canvas 2D rasterisation).
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub(super) const MAX_TEXTURE_DIM: u32 = 4096;
-/// Maximum total pixels in one math bitmap (1 Mi px = 4 MiB RGBA <= half of the 8 MiB cache).
+/// Maximum total pixels in one math bitmap (used by web Canvas 2D rasterisation).
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub(super) const MAX_CANVAS_PIXELS: u64 = 1_048_576;
 /// Maximum logical bounds in points before scaling.
 const MAX_LOGICAL_WIDTH: f32 = 4096.0;
 const MAX_LOGICAL_HEIGHT: f32 = 1024.0;
 /// Maximum dashed segments drawn for any single `\hdashline` / proof-tree rule.
 pub(super) const MAX_DASHES: usize = 2048;
-/// Safety padding around rasterised outlines in logical points.
+/// Safety padding around rasterised bitmaps in logical points (used on web Canvas 2D).
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 const RASTER_MARGIN_PT: f32 = 2.0;
 /// KaTeX display math uses `1.21em` relative to surrounding body font (`katex.css`).
 const KATEX_EM_RATIO: f32 = 1.21;
@@ -214,6 +215,17 @@ impl<'a> FontFaces<'a> {
             .as_ref()
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    fn resolve_with_index(&self, name: &str) -> Option<(usize, &ParsedFace<'a>)> {
+        if let Some(idx) = font_index(name)
+            && let Some(f) = self.at(idx)
+        {
+            return Some((idx, f));
+        }
+        Some((MAIN_REGULAR_IDX, self.at(MAIN_REGULAR_IDX)?))
+    }
+
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     fn resolve(&self, name: &str) -> Option<&ParsedFace<'a>> {
         if let Some(idx) = font_index(name)
             && let Some(f) = self.at(idx)
@@ -225,28 +237,26 @@ impl<'a> FontFaces<'a> {
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-struct OutlinePathPen {
-    builder: PathBuilder,
-    ox: f32,
-    oy: f32,
+struct DiagramPathPen {
+    cmds: Vec<rune::PathCommand>,
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-impl OutlineSink for OutlinePathPen {
+impl OutlineSink for DiagramPathPen {
     fn move_to(&mut self, x: f32, y: f32) {
-        self.builder.move_to(self.ox + x, self.oy - y);
+        self.cmds.push(rune::PathCommand::MoveTo([x, -y]));
     }
     fn line_to(&mut self, x: f32, y: f32) {
-        self.builder.line_to(self.ox + x, self.oy - y);
+        self.cmds.push(rune::PathCommand::LineTo([x, -y]));
     }
     fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
-        self.builder.quad_to(self.ox + cx0, self.oy - cy0, self.ox + x, self.oy - y);
+        self.cmds.push(rune::PathCommand::QuadTo([cx0, -cy0], [x, -y]));
     }
     fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-        self.builder.cubic_to(self.ox + cx0, self.oy - cy0, self.ox + cx1, self.oy - cy1, self.ox + x, self.oy - y);
+        self.cmds.push(rune::PathCommand::CubicTo([cx0, -cy0], [cx1, -cy1], [x, -y]));
     }
     fn close(&mut self) {
-        self.builder.close();
+        self.cmds.push(rune::PathCommand::Close);
     }
 }
 
@@ -276,9 +286,10 @@ pub(super) fn resolve_params(body_pt: f32, ink: Color, scale: f32) -> Option<(f3
         return None;
     }
     let em_pt = (body_pt * KATEX_EM_RATIO).clamp(8.0, 72.0);
-    Some((em_pt, color_rgba8(ink), scale.clamp(0.5, 3.0)))
+    Some((em_pt, color_rgba8(ink), scale.clamp(0.5, 6.0)))
 }
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[inline]
 pub(super) fn resolve_color(item_color: [u8; 4], default_rgba: [u8; 4]) -> [u8; 4] {
     // RaTeX leaves unstyled items at opaque black (0, 0, 0, 255); recolour those to theme `ink`
@@ -288,81 +299,37 @@ pub(super) fn resolve_color(item_color: [u8; 4], default_rgba: [u8; 4]) -> [u8; 
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[inline]
-fn premul_cov(rgba: [u8; 4], cov: u8) -> [u8; 4] {
-    let a = (u16::from(rgba[3]) * u16::from(cov) + 127) / 255;
-    if a == 0 {
-        return [0, 0, 0, 0];
-    }
-    if a == 255 {
-        return [rgba[0], rgba[1], rgba[2], 255];
-    }
-    [
-        ((u16::from(rgba[0]) * a + 127) / 255) as u8,
-        ((u16::from(rgba[1]) * a + 127) / 255) as u8,
-        ((u16::from(rgba[2]) * a + 127) / 255) as u8,
-        a as u8,
-    ]
-}
-
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn blend_mask_over_rect(pm: &mut Pixmap, mask: &[u8], [x0, y0, x1, y1]: [u32; 4], rgba: [u8; 4]) {
-    if rgba[3] == 0 {
-        return;
-    }
-    let w = pm.width() as usize;
-    for y in y0..y1 {
-        let row = (y as usize) * w;
-        for x in x0..x1 {
-            let cov = mask[row + x as usize];
-            if cov == 0 {
-                continue;
-            }
-            pm.blend_pixel_over(x, y, premul_cov(rgba, cov));
+fn resolve_shape_color(item_color: [u8; 4], default_ink: Color) -> Color {
+    // RaTeX leaves unstyled items at opaque black (0, 0, 0, 255); recolour those directly to the
+    // linear theme `ink` while decoding explicit `\color{...}` sRGB channels into linear `Color`.
+    if item_color == [0, 0, 0, 255] {
+        default_ink
+    } else {
+        Color {
+            r: rune_core::color::srgb_decode(f32::from(item_color[0]) / 255.0),
+            g: rune_core::color::srgb_decode(f32::from(item_color[1]) / 255.0),
+            b: rune_core::color::srgb_decode(f32::from(item_color[2]) / 255.0),
+            a: f32::from(item_color[3]) / 255.0,
         }
     }
 }
 
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn fill_rect_aa(pm: &mut Pixmap, x0: f32, y0: f32, x1: f32, y1: f32, rgba: [u8; 4]) {
-    if rgba[3] == 0 || x1 <= x0 || y1 <= y0 {
-        return;
-    }
-    let px_w = pm.width();
-    let px_h = pm.height();
-    let ix0 = (x0.floor() as i32).clamp(0, px_w as i32) as u32;
-    let iy0 = (y0.floor() as i32).clamp(0, px_h as i32) as u32;
-    let ix1 = (x1.ceil() as i32).clamp(0, px_w as i32) as u32;
-    let iy1 = (y1.ceil() as i32).clamp(0, px_h as i32) as u32;
-    for y in iy0..iy1 {
-        let cy = ((y as f32 + 1.0).min(y1) - (y as f32).max(y0)).clamp(0.0, 1.0);
-        if cy <= 0.0 {
-            continue;
-        }
-        for x in ix0..ix1 {
-            let cx = ((x as f32 + 1.0).min(x1) - (x as f32).max(x0)).clamp(0.0, 1.0);
-            let cov = (cx * cy * 255.0).round() as u8;
-            if cov != 0 {
-                pm.blend_pixel_over(x, y, premul_cov(rgba, cov));
-            }
-        }
-    }
-}
-
-/// Rasterised equation ready for GPU upload, with exact `1 / scale` logical dimensions.
+/// Prepared equation ready for GPU drawing: resolution-independent vector [`rune::Shape`] on
+/// native (drawn through Rune's Windfoil GPU curve pipeline) or Canvas 2D [`Pixels`] on web.
 #[derive(Clone)]
 pub(super) struct Rasterized {
     pub(super) pixels: Pixels,
+    pub(super) shape: Option<Arc<rune::Shape>>,
     pub(super) width_pt: f32,
     pub(super) height_pt: f32,
-    /// The baseline below the bitmap's top edge, and the clear margin around the ink, in points.
+    /// The baseline below the equation's top edge, and the clear margin around the ink, in points.
     pub(super) baseline_pt: f32,
     pub(super) margin_pt: f32,
     pub(super) byte_len: usize,
 }
 
-/// Backend-specific drawing primitives driven by the shared native+web [`walk_display_list`]
-/// walker (glyph lookup, bounds culling, line clipping, dash stepping, and color resolution live
-/// once in `walk_display_list`).
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+/// Backend-specific drawing primitives driven by the web [`walk_display_list`] walker.
 pub(super) trait RasterBackend {
     fn draw_glyph(
         &mut self,
@@ -386,7 +353,8 @@ pub(super) trait RasterBackend {
     ) -> Option<()>;
 }
 
-/// Shared native (`rune-svg`) and web (Canvas 2D) `RM01` display-list walker.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+/// Web Canvas 2D `RM01` display-list walker.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn walk_display_list<B: RasterBackend>(
     backend: &mut B,
@@ -503,162 +471,267 @@ pub(super) fn walk_display_list<B: RasterBackend>(
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-struct NativeBackend {
-    pixmap: Pixmap,
-    w_usize: usize,
-    h_usize: usize,
-    mask: Vec<u8>,
-    stroker: PathStroker,
-    stroked: PathBuf,
-}
-
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-impl RasterBackend for NativeBackend {
-    fn draw_glyph(
-        &mut self,
-        font: &FontRef<'_>,
-        gid: GlyphId,
-        scale: f32,
-        scratch: &mut GlyphScratch,
-        ox: f32,
-        oy: f32,
-        rgba: [u8; 4],
-    ) -> Option<()> {
-        let mut pen = OutlinePathPen { builder: PathBuilder::new(), ox, oy };
-        if font.outline_glyph_scaled(gid, &[], scale, scratch, &mut pen).is_err() {
-            return Some(());
-        }
-        if let Some(path) = pen.builder.finish()
-            && let Some(rect) = aaa::fill_bounded(&path, Rule::NonZero, self.w_usize, self.h_usize, &mut self.mask)
-        {
-            blend_mask_over_rect(&mut self.pixmap, &self.mask, rect, rgba);
-        }
-        Some(())
-    }
-
-    fn fill_rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, rgba: [u8; 4]) {
-        fill_rect_aa(&mut self.pixmap, x0, y0, x1, y1, rgba);
-    }
-
-    fn draw_path(
-        &mut self,
-        ox: f32,
-        oy: f32,
-        em_px: f32,
-        fill: bool,
-        rgba: [u8; 4],
-        commands: &[PathCmd],
-    ) -> Option<()> {
-        let mut pb = PathBuilder::new();
-        for &cmd in commands {
-            match cmd {
-                PathCmd::MoveTo(px, py) => pb.move_to(ox + px * em_px, oy + py * em_px),
-                PathCmd::LineTo(px, py) => pb.line_to(ox + px * em_px, oy + py * em_px),
-                PathCmd::QuadTo(x1, y1, px, py) => {
-                    pb.quad_to(ox + x1 * em_px, oy + y1 * em_px, ox + px * em_px, oy + py * em_px)
-                }
-                PathCmd::CubicTo(x1, y1, x2, y2, px, py) => pb.cubic_to(
-                    ox + x1 * em_px,
-                    oy + y1 * em_px,
-                    ox + x2 * em_px,
-                    oy + y2 * em_px,
-                    ox + px * em_px,
-                    oy + py * em_px,
-                ),
-                PathCmd::Close => pb.close(),
-            }
-        }
-        if let Some(path) = pb.finish() {
-            if fill {
-                if let Some(rect) = aaa::fill_bounded(&path, Rule::NonZero, self.w_usize, self.h_usize, &mut self.mask) {
-                    blend_mask_over_rect(&mut self.pixmap, &self.mask, rect, rgba);
-                }
-            } else {
-                let stroke = Stroke { width: (0.04 * em_px).max(1.0), ..Stroke::default() };
-                if self.stroker.stroke_into(&path, &stroke, 1.0, &mut self.stroked)
-                    && let Some(rect) =
-                        aaa::fill_bounded(&self.stroked, Rule::NonZero, self.w_usize, self.h_usize, &mut self.mask)
-                {
-                    blend_mask_over_rect(&mut self.pixmap, &self.mask, rect, rgba);
-                }
-            }
-        }
-        Some(())
-    }
-}
-
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn rasterize_native(
+fn build_vector_native(
     dl: &DisplayList<'_>,
     faces: &FontFaces<'_>,
-    px_w: u32,
-    px_h: u32,
-    em_px: f32,
-    margin_px: f32,
-    default_rgba: [u8; 4],
-) -> Option<Vec<u8>> {
-    let pixmap = Pixmap::new(px_w, px_h)?;
-    let w_usize = px_w as usize;
-    let h_usize = px_h as usize;
-    let mask = vec![0u8; w_usize.checked_mul(h_usize)?];
-    let mut backend = NativeBackend {
-        pixmap,
-        w_usize,
-        h_usize,
-        mask,
-        stroker: PathStroker::new(),
-        stroked: PathBuf::new(),
-    };
-    walk_display_list(&mut backend, dl, faces, px_w, px_h, em_px, margin_px, default_rgba)?;
-    Some(backend.pixmap.to_straight_rgba())
+    width_pt: f32,
+    height_pt: f32,
+    em_pt: f32,
+    default_ink: Color,
+) -> Option<(Arc<rune::Shape>, usize)> {
+    let mut shape = rune::Shape::with_capacity(dl.items.len());
+    let mut scratch = GlyphScratch::new();
+    let mut glyph_cache: HashMap<(usize, u16, u32), Option<rune::DiagramPathSpec>> = HashMap::new();
+    let mut stroker = PathStroker::new();
+    let mut stroked = PathBuf::new();
+    let mut accounted_bytes: usize = std::mem::size_of::<rune::Shape>();
+
+    for item in &dl.items {
+        match item {
+            DisplayItem::Glyph { x, y, scale: g_scale, char_code, color, font } => {
+                let ch = char::from_u32(*char_code)?;
+                // Skip whitespace codepoints; fail cleanly on unmapped printable glyphs (e.g. CJK/emoji)
+                // so the block falls back to highlighted code instead of leaving blank holes.
+                if ch.is_whitespace() {
+                    continue;
+                }
+                let (primary_idx, primary) = faces.resolve_with_index(font)?;
+                let (face_idx, face, gid) = match primary.map_glyph(ch) {
+                    Some(g) => (primary_idx, primary, g),
+                    None => {
+                        let fallback = faces.at(MAIN_REGULAR_IDX)?;
+                        let g = fallback.map_glyph(ch)?;
+                        (MAIN_REGULAR_IDX, fallback, g)
+                    }
+                };
+                let gx = x * em_pt;
+                let gy = y * em_pt;
+                if gx < -em_pt * 4.0 || gx > width_pt + em_pt * 4.0 || gy < -em_pt * 4.0 || gy > height_pt + em_pt * 4.0 {
+                    continue;
+                }
+                let font_pt = (g_scale * em_pt).clamp(1.0, 512.0);
+                let outline_scale = font_pt / face.units_per_em;
+                let cache_key = (face_idx, gid.to_u16(), outline_scale.to_bits());
+                let spec_opt = glyph_cache.entry(cache_key).or_insert_with(|| {
+                    let mut pen = DiagramPathPen { cmds: Vec::new() };
+                    if face.font.outline_glyph_scaled(gid, &[], outline_scale, &mut scratch, &mut pen).is_err()
+                        || pen.cmds.is_empty()
+                    {
+                        return None;
+                    }
+                    accounted_bytes = accounted_bytes.saturating_add(
+                        pen.cmds.len().saturating_mul(std::mem::size_of::<rune::PathCommand>()),
+                    );
+                    Some(rune::DiagramPathSpec::new(pen.cmds))
+                });
+                if let Some(spec) = spec_opt.as_ref() {
+                    shape = shape.fill_diagram_path_at(
+                        spec.clone(),
+                        [gx, gy],
+                        resolve_shape_color(*color, default_ink),
+                        rune::PathBudget::DEFAULT,
+                    );
+                }
+            }
+            DisplayItem::Line { x, y, width, thickness, color, dashed } => {
+                let lx = x * em_pt;
+                let lw = width * em_pt;
+                let lh = (thickness * em_pt).max(0.35);
+                let ly = y * em_pt - lh * 0.5;
+                // Clip strictly to logical bounds before iterating dashes (prevents off-canvas
+                // and f32-ULP infinite loops on huge `\hdashline` / `\rule` widths).
+                let x0 = lx.max(0.0);
+                let x1 = (lx + lw).min(width_pt);
+                let y0 = ly.max(-em_pt);
+                let y1 = (ly + lh).min(height_pt + em_pt);
+                if x1 <= x0 || y1 <= y0 {
+                    continue;
+                }
+                let col = resolve_shape_color(*color, default_ink);
+                if *dashed {
+                    let dash = (0.18 * em_pt).max(1.5);
+                    let gap = (0.12 * em_pt).max(1.0);
+                    let period = dash + gap;
+                    let start_k = ((x0 - lx) / period).floor().max(0.0);
+                    let mut cx = lx + start_k * period;
+                    for _ in 0..MAX_DASHES {
+                        if cx >= x1 {
+                            break;
+                        }
+                        let seg0 = cx.max(x0);
+                        let seg1 = (cx + dash).min(x1);
+                        if seg1 > seg0 {
+                            shape = shape.rect([seg0, y0, seg1 - seg0, y1 - y0], col);
+                        }
+                        cx += period;
+                    }
+                } else {
+                    shape = shape.rect([x0, y0, x1 - x0, y1 - y0], col);
+                }
+            }
+            DisplayItem::Rect { x, y, width, height, color } => {
+                let rx = x * em_pt;
+                let ry = y * em_pt;
+                let rw = width * em_pt;
+                let rh = height * em_pt;
+                let x0 = rx.max(0.0);
+                let y0 = ry.max(-em_pt);
+                let x1 = (rx + rw).min(width_pt);
+                let y1 = (ry + rh).min(height_pt + em_pt);
+                if x1 > x0 && y1 > y0 {
+                    shape = shape.rect([x0, y0, x1 - x0, y1 - y0], resolve_shape_color(*color, default_ink));
+                }
+            }
+            DisplayItem::Path { x, y, fill, color, commands } => {
+                if commands.is_empty() {
+                    continue;
+                }
+                let ox = x * em_pt;
+                let oy = y * em_pt;
+                let col = resolve_shape_color(*color, default_ink);
+                let cmds: Vec<rune::PathCommand> = if *fill {
+                    commands
+                        .iter()
+                        .map(|&cmd| match cmd {
+                            PathCmd::MoveTo(px, py) => rune::PathCommand::MoveTo([px * em_pt, py * em_pt]),
+                            PathCmd::LineTo(px, py) => rune::PathCommand::LineTo([px * em_pt, py * em_pt]),
+                            PathCmd::QuadTo(x1, y1, px, py) => {
+                                rune::PathCommand::QuadTo([x1 * em_pt, y1 * em_pt], [px * em_pt, py * em_pt])
+                            }
+                            PathCmd::CubicTo(x1, y1, x2, y2, px, py) => rune::PathCommand::CubicTo(
+                                [x1 * em_pt, y1 * em_pt],
+                                [x2 * em_pt, y2 * em_pt],
+                                [px * em_pt, py * em_pt],
+                            ),
+                            PathCmd::Close => rune::PathCommand::Close,
+                        })
+                        .collect()
+                } else {
+                    let mut pb = PathBuilder::new();
+                    for &cmd in commands {
+                        match cmd {
+                            PathCmd::MoveTo(px, py) => pb.move_to(px * em_pt, py * em_pt),
+                            PathCmd::LineTo(px, py) => pb.line_to(px * em_pt, py * em_pt),
+                            PathCmd::QuadTo(x1, y1, px, py) => pb.quad_to(x1 * em_pt, y1 * em_pt, px * em_pt, py * em_pt),
+                            PathCmd::CubicTo(x1, y1, x2, y2, px, py) => {
+                                pb.cubic_to(x1 * em_pt, y1 * em_pt, x2 * em_pt, y2 * em_pt, px * em_pt, py * em_pt)
+                            }
+                            PathCmd::Close => pb.close(),
+                        }
+                    }
+                    let mut out_cmds = Vec::new();
+                    let stroke = Stroke { width: (0.04 * em_pt).max(0.35), ..Stroke::default() };
+                    if let Some(path) = pb.finish()
+                        && stroker.stroke_into(&path, &stroke, 1.0, &mut stroked)
+                    {
+                        for seg in stroked.segments() {
+                            match seg {
+                                Segment::MoveTo(p) => out_cmds.push(rune::PathCommand::MoveTo([p.x, p.y])),
+                                Segment::LineTo(p) => out_cmds.push(rune::PathCommand::LineTo([p.x, p.y])),
+                                Segment::QuadTo(c, p) => out_cmds.push(rune::PathCommand::QuadTo([c.x, c.y], [p.x, p.y])),
+                                Segment::CubicTo(c1, c2, p) => {
+                                    out_cmds.push(rune::PathCommand::CubicTo([c1.x, c1.y], [c2.x, c2.y], [p.x, p.y]))
+                                }
+                                Segment::Close => out_cmds.push(rune::PathCommand::Close),
+                                Segment::ConicTo(c, p, _) => {
+                                    out_cmds.push(rune::PathCommand::QuadTo([c.x, c.y], [p.x, p.y]))
+                                }
+                            }
+                        }
+                    }
+                    out_cmds
+                };
+                if !cmds.is_empty() {
+                    accounted_bytes = accounted_bytes.saturating_add(
+                        cmds.len().saturating_mul(std::mem::size_of::<rune::PathCommand>()),
+                    );
+                    shape = shape.fill_diagram_path_at(
+                        rune::DiagramPathSpec::new(cmds),
+                        [ox, oy],
+                        col,
+                        rune::PathBudget::DEFAULT,
+                    );
+                }
+            }
+        }
+    }
+
+    accounted_bytes = accounted_bytes.saturating_add(shape.ops.len().saturating_mul(96));
+    Some((Arc::new(shape), accounted_bytes))
 }
 
-/// Rasterises a validated `DisplayList` into straight-alpha RGBA `Pixels`.
-/// Returns `None` if dimensions exceed host texture/pixel caps or a printable glyph is unsupported.
+/// Prepares a validated `DisplayList` for GPU rendering: resolution-independent vector
+/// [`rune::Shape`] on native, or straight-alpha RGBA [`Pixels`] on browser `wasm32`.
+/// Returns `None` if dimensions exceed host caps or a printable glyph is unsupported.
 pub(super) fn rasterize(dl: &DisplayList<'_>, body_pt: f32, ink: Color, scale: f32) -> Option<Rasterized> {
-    let (em_pt, default_rgba, scale) = resolve_params(body_pt, ink, scale)?;
-    let logical_w = dl.width * em_pt + 2.0 * RASTER_MARGIN_PT;
-    let logical_h = (dl.height + dl.depth) * em_pt + 2.0 * RASTER_MARGIN_PT;
-    if !logical_w.is_finite()
-        || !logical_h.is_finite()
-        || logical_w <= 0.0
-        || logical_h <= 0.0
-        || logical_w > MAX_LOGICAL_WIDTH
-        || logical_h > MAX_LOGICAL_HEIGHT
-    {
-        return None;
-    }
-    let px_w = (logical_w * scale).ceil() as u32;
-    let px_h = (logical_h * scale).ceil() as u32;
-    if px_w == 0
-        || px_h == 0
-        || px_w > MAX_TEXTURE_DIM
-        || px_h > MAX_TEXTURE_DIM
-        || (px_w as u64).saturating_mul(px_h as u64) > MAX_CANVAS_PIXELS
-    {
-        return None;
-    }
-
-    let store = font_store()?;
-    let faces = FontFaces::new(&store);
-    let em_px = em_pt * scale;
-    let margin_px = RASTER_MARGIN_PT * scale;
+    let (em_pt, _default_rgba, _scale) = resolve_params(body_pt, ink, scale)?;
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    let out = rasterize_native(dl, &faces, px_w, px_h, em_px, margin_px, default_rgba)?;
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    let out = super::raster_web::rasterize_rgba(dl, &faces, px_w, px_h, em_px, margin_px, default_rgba)?;
+    {
+        let width_pt = dl.width * em_pt;
+        let height_pt = (dl.height + dl.depth) * em_pt;
+        if !width_pt.is_finite()
+            || !height_pt.is_finite()
+            || width_pt <= 0.0
+            || height_pt <= 0.0
+            || width_pt > MAX_LOGICAL_WIDTH
+            || height_pt > MAX_LOGICAL_HEIGHT
+        {
+            return None;
+        }
+        let store = font_store()?;
+        let faces = FontFaces::new(&store);
+        let (shape, byte_len) = build_vector_native(dl, &faces, width_pt, height_pt, em_pt, ink)?;
+        Some(Rasterized {
+            pixels: Pixels::new(),
+            shape: Some(shape),
+            width_pt,
+            height_pt,
+            baseline_pt: dl.height * em_pt,
+            margin_pt: 0.0,
+            byte_len,
+        })
+    }
 
-    let byte_len = out.len();
-    let pixels = Pixels::new();
-    pixels.set(px_w, px_h, out);
-    // Exact `1 / scale` logical dimensions guarantee a 1:1 texel-to-device-pixel draw at 1x/1.5x/2x/3x.
-    Some(Rasterized {
-        pixels,
-        width_pt: px_w as f32 / scale,
-        height_pt: px_h as f32 / scale,
-        baseline_pt: RASTER_MARGIN_PT + dl.height * em_pt,
-        margin_pt: RASTER_MARGIN_PT,
-        byte_len,
-    })
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        let logical_w = dl.width * em_pt + 2.0 * RASTER_MARGIN_PT;
+        let logical_h = (dl.height + dl.depth) * em_pt + 2.0 * RASTER_MARGIN_PT;
+        if !logical_w.is_finite()
+            || !logical_h.is_finite()
+            || logical_w <= 0.0
+            || logical_h <= 0.0
+            || logical_w > MAX_LOGICAL_WIDTH
+            || logical_h > MAX_LOGICAL_HEIGHT
+        {
+            return None;
+        }
+        let px_w = (logical_w * _scale).ceil() as u32;
+        let px_h = (logical_h * _scale).ceil() as u32;
+        if px_w == 0
+            || px_h == 0
+            || px_w > MAX_TEXTURE_DIM
+            || px_h > MAX_TEXTURE_DIM
+            || (px_w as u64).saturating_mul(px_h as u64) > MAX_CANVAS_PIXELS
+        {
+            return None;
+        }
+        let store = font_store()?;
+        let faces = FontFaces::new(&store);
+        let em_px = em_pt * _scale;
+        let margin_px = RASTER_MARGIN_PT * _scale;
+        let out = super::raster_web::rasterize_rgba(dl, &faces, px_w, px_h, em_px, margin_px, _default_rgba)?;
+        let byte_len = out.len();
+        let pixels = Pixels::new();
+        pixels.set(px_w, px_h, out);
+        Some(Rasterized {
+            pixels,
+            shape: None,
+            width_pt: px_w as f32 / _scale,
+            height_pt: px_h as f32 / _scale,
+            baseline_pt: RASTER_MARGIN_PT + dl.height * em_pt,
+            margin_pt: RASTER_MARGIN_PT,
+            byte_len,
+        })
+    }
 }

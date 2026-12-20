@@ -579,6 +579,32 @@ impl PaintContentTextDecoCoreExt for RuntimeCore {
                 at = [at[0] - bleed, at[1] - bleed];
                 drawn = [drawn[0] + 2.0 * bleed, drawn[1] + 2.0 * bleed];
             }
+            // A vector shape replacement draws resolution-independently through Rune's GPU shape /
+            // Windfoil outline pipeline at the exact device-pixel scale `s * tk`.
+            if let Some(shape) = &b.shape {
+                let mut rect = [at[0] + glide[0], at[1] + glide[1], drawn[0], drawn[1]];
+                let bare_o = inline(pill.start, &mut rect);
+                if bare_o > 0.0005 {
+                    let k_pt = s * tk;
+                    let origin = [rect[0], rect[1]];
+                    crate::runtime::paint::shape::push_shape(
+                        &mut self.instances,
+                        shape,
+                        origin,
+                        [k_pt, k_pt],
+                        k_pt,
+                        k_pt,
+                        crate::runtime::paint::shape::RectSnap::Exact { origin },
+                        None,
+                        bare_o,
+                        srgb,
+                        clip,
+                        fade,
+                        Some(&mut self.text.atlas.outlines),
+                    );
+                }
+                continue;
+            }
             // An image fits its box, keeping its shape; a glyph takes the text's colour.
             if let Some(pixels) = &b.image {
                 let (w, h) = pixels.size();

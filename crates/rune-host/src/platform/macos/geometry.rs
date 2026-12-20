@@ -31,7 +31,10 @@ use rune_objc::{AnyObject, NSPoint, NSRect, NSSize, NSString, Retained, autorele
 
 #[link(name = "CoreGraphics", kind = "framework")]
 #[allow(unsafe_code)]
-unsafe extern "C" { fn CGDisplayBounds(display: u32) -> NSRect; }
+unsafe extern "C" {
+    fn CGDisplayBounds(display: u32) -> NSRect;
+    fn CGDisplayScreenSize(display: u32) -> NSSize;
+}
 
 /// CoreGraphics queries are thread-safe; snapshot the display before queuing a UI request.
 #[allow(unsafe_code)]
@@ -243,6 +246,55 @@ unsafe extern "C" { fn CGDisplayBounds(display: u32) -> NSRect; }
     // SAFETY: `CGDisplayBounds` is a pure CoreGraphics query accepting any `CGDirectDisplayID` (zero rect if invalid).
     let r = unsafe { CGDisplayBounds(id) };
     [r.origin.x, r.origin.y, r.size.width, r.size.height]
+}
+
+/// Physical dimensions `(width_mm, height_mm)` of macOS display `id` from `CGDisplayScreenSize`,
+/// or `None` when unavailable (for example, virtual/headless displays without EDID).
+#[allow(unsafe_code)]
+#[doc(hidden)] pub fn display_physical_size_mm(id: u32) -> Option<(f64, f64)> {
+    if id == 0 {
+        return None;
+    }
+    // SAFETY: `CGDisplayScreenSize` is a pure CoreGraphics query accepting any `CGDirectDisplayID`
+    // and returning `{0, 0}` for invalid or virtual displays.
+    let sz = unsafe { CGDisplayScreenSize(id) };
+    if sz.width.is_finite() && sz.height.is_finite() && sz.width >= 50.0 && sz.height >= 50.0 {
+        Some((sz.width, sz.height))
+    } else {
+        None
+    }
+}
+
+/// Logical points per physical inch (`logical_pt / physical_inches`) for macOS display `id`,
+/// matching macOS Preview's physical 100% ("Size on screen equals size on printout") scale.
+#[doc(hidden)] pub fn display_logical_ppi(id: u32) -> Option<f64> {
+    let (w_mm, h_mm) = display_physical_size_mm(id)?;
+    let [_, _, lw, lh] = display_bounds(id);
+    if !lw.is_finite() || !lh.is_finite() || lw <= 0.0 || lh <= 0.0 {
+        return None;
+    }
+    // Pair long-to-long and short-to-short edges so rotated displays stay accurate even if an
+    // external monitor's EDID reports unrotated physical dimensions.
+    let ppi_long = lw.max(lh) / (w_mm.max(h_mm) / 25.4);
+    let ppi_short = lw.min(lh) / (w_mm.min(h_mm) / 25.4);
+    let ppi = (ppi_long + ppi_short) * 0.5;
+    (ppi.is_finite() && (48.0..=400.0).contains(&ppi)).then_some(ppi)
+}
+
+/// Logical points per physical inch for the macOS display currently hosting `window`.
+#[allow(unsafe_code)]
+#[doc(hidden)] pub fn window_logical_ppi(window: &winit::window::Window) -> Option<f64> {
+    if !NSThread::is_main_thread() {
+        return None;
+    }
+    let ns = rune_ns_window(window)?;
+    autoreleasepool(|| {
+        let screen = ns.screen().or_else(|| {
+            // SAFETY: Main thread verified via `NSThread::is_main_thread()` above.
+            unsafe { NSScreen::main_screen() }
+        })?;
+        display_logical_ppi(rune_screen_id(&screen))
+    })
 }
 
 /// Whether the connected macOS screen matching `id` can represent Display P3.

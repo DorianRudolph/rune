@@ -2306,6 +2306,7 @@ dependencies = [
  "rune-core",
  "rune-motion",
  "rune-objc",
+ "rune-shape",
  "rune-unicode",
  "wasm-bindgen",
 ]
@@ -3199,3 +3200,15 @@ dependencies = [
  "cc",
  "pkg-config",
 ]
+
+[[patch.unused]]
+name = "pdfoxium"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "ink"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "ink-rune"
+version = "0.1.0"

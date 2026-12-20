@@ -319,6 +319,7 @@ fn layout_cut_rich_preserves_pills_inline_images_and_padded_span_boxes() {
             gap: 0.0,
             radius: 0.0,
             image: None,
+            shape: None,
             replace: Some(Replace { width: 22.0, ascent: 9.0, descent: 0.5, rise: 0.0, bleed: 0.0 }),
             label: None,
             help: None,

@@ -35,7 +35,8 @@ fn inline_math_stands_on_a_baseline_inside_its_bitmap_and_text_style_is_shorter(
     let _font_guard = raster::FONT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for tex in ["\\textstyle e^x", "\\textstyle z_i", "\\textstyle \\frac{e^{z_i}}{\\sum_j e^{z_j}}"] {
         let r = raster(tex);
-        assert!(r.baseline_pt > r.margin_pt && r.baseline_pt < r.height_pt - r.margin_pt, "{tex}: {} in {}", r.baseline_pt, r.height_pt);
+        assert!(r.shape.is_some(), "{tex}: native math should produce a vector Shape");
+        assert!(r.baseline_pt > r.margin_pt && r.baseline_pt <= r.height_pt - r.margin_pt, "{tex}: {} in {}", r.baseline_pt, r.height_pt);
     }
     // A subscript hangs below the baseline; a superscript doesn't.
     let sub = raster("\\textstyle z_i");
@@ -67,10 +68,11 @@ fn cache_key_matches_katex_em_clamp_domain_without_small_size_collision() {
     assert_eq!(owned(72.0, 1.0), owned(f32::MAX, 1.0));
     assert_ne!(owned(59.0, 1.0), owned(60.0, 1.0));
 
-    // Scale clamps to [0.5, 3.0] and finite out-of-range ink channels clamp to [0, 255].
+    // Scale clamps to [0.5, 6.0] and finite out-of-range ink channels clamp to [0, 255].
     assert_eq!(owned(14.0, 0.25), owned(14.0, 0.5));
-    assert_eq!(owned(14.0, 3.0), owned(14.0, 6.0));
+    assert_eq!(owned(14.0, 6.0), owned(14.0, 8.0));
     assert_ne!(owned(14.0, 1.0), owned(14.0, 2.0));
+    assert_ne!(owned(14.0, 3.0), owned(14.0, 6.0));
     let clamped_ink = Color { r: -0.5, g: 1.5, b: 0.5, a: 2.0 };
     assert_eq!(
         bits(14.0, clamped_ink, 0.1),
@@ -129,6 +131,7 @@ fn dropping_last_active_client_releases_cached_bitmaps_while_active_sibling_reta
     let mk = || RenderedMath {
         id: 1,
         pixels: Pixels::new(),
+        shape: None,
         width_pt: 12.0,
         height_pt: 12.0,
         baseline_pt: 9.0,
@@ -191,6 +194,7 @@ fn late_finish_job_after_last_client_drops_does_not_repopulate_cache() {
     let key = MathKey::new(LATE_TEX, 14.0, Color::WHITE, 2.0);
     let mk_raster = || raster::Rasterized {
         pixels: Pixels::new(),
+        shape: None,
         width_pt: 12.0,
         height_pt: 12.0,
         baseline_pt: 9.0,
@@ -235,6 +239,7 @@ fn polling_while_resting_does_not_let_late_finish_job_repopulate_cache() {
     let unrelated_key = MathKey::new(UNRELATED_TEX, 14.0, Color::WHITE, 2.0);
     let mk_raster = || raster::Rasterized {
         pixels: Pixels::new(),
+        shape: None,
         width_pt: 12.0,
         height_pt: 12.0,
         baseline_pt: 9.0,

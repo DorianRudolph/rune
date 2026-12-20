@@ -223,7 +223,7 @@ fn range_box_cache_and_styled_line_are_linear_and_bit_exact_across_bidi_images_a
     let mk_img = |s: u32, e: u32| PillChip {
         start: s, end: e, icon: None, icon_anim_rate: None, icon_playback: None, image: None,
         bg: None, fg: None, ring: None, radius: None, pad_x: None, margin_x: None,
-        bare: Some(Box::new(BareIcon { size: 16.0, gap: 0.0, radius: 0.0, image: None, replace: Some(rep), label: None, help: None })),
+        bare: Some(Box::new(BareIcon { size: 16.0, gap: 0.0, radius: 0.0, image: None, shape: None, replace: Some(rep), label: None, help: None })),
     };
     let pills = [mk_img(img1, img1 + 4), mk_img(img2, img2 + 4)];
     let spans = [Span::new(0, 5).size(22.0), Span::new(img1 as usize, bidi_src.len()).color(GREEN)];

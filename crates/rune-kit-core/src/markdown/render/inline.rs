@@ -7,7 +7,12 @@ use super::{Renderer, hash_of};
 /// Inline math's size against the text around it, on top of KaTeX's own 1.21 em: 1.1 em, so
 /// its digits and letters stand as tall as the sans text's beside them.
 #[cfg(feature = "math")]
-const INLINE_MATH_SIZE: f32 = 1.1 / 1.21;
+/// Inline math matches Inter's x-height (`1.22em` Computer Modern ≈ `0.53em` x-height vs Inter's
+/// `0.545em`), compensating for `KATEX_EM_RATIO = 1.21`.
+const INLINE_MATH_SIZE: f32 = 1.22 / 1.21;
+/// Slight optical baseline lift (`~0.2pt` at 13.5px) so KaTeX's italic overshoot (`x`, `2`)
+/// sits dead-flush with surrounding sans-serif glyphs instead of dipping below the baseline.
+const INLINE_MATH_RISE_EM: f32 = 0.015;
 
 /// How inline code's two `U+202F` padding spaces (`PAD`) reach `pad` points per side without
 /// ever exceeding `font.size` (which would inflate the line box and drop the baseline below a
@@ -697,8 +702,15 @@ impl Renderer<'_> {
                 let size = font.size * INLINE_MATH_SIZE;
                 if let crate::math::MathStatus::Ready(r) = crate::math::poll_inline(raw, size, ink, self.s.math_scale) {
                     let m = r.margin_pt;
-                    let image = rune::InlineImage::new(r.pixels, r.width_pt - 2.0 * m, r.baseline_pt - m, r.height_pt - r.baseline_pt - m);
-                    e = e.inline_image(a..b, image.bleed(m));
+                    let w = r.width_pt - 2.0 * m;
+                    let asc = r.baseline_pt - m;
+                    let desc = r.height_pt - r.baseline_pt - m;
+                    let image = if let Some(shape) = r.shape {
+                        rune::InlineImage::from_shape(shape, w, asc, desc)
+                    } else {
+                        rune::InlineImage::new(r.pixels, w, asc, desc)
+                    };
+                    e = e.inline_image(a..b, image.rise(font.size * INLINE_MATH_RISE_EM).bleed(m));
                 }
             }
             e

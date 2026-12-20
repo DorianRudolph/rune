@@ -163,7 +163,7 @@ fn styled_links_and_long_code_paths_keep_lines_within_reach() {
     let code_end = text.find(" and links").unwrap();
     let link = text.find("the design").unwrap();
     let link_end = link + "the design notes".len();
-    let pills = [PillChip { start: link as u32, end: link_end as u32, icon: None, icon_anim_rate: None, icon_playback: None, image: None, bg: None, fg: None, ring: None, radius: None, pad_x: None, margin_x: None, bare: Some(Box::new(BareIcon { size: 14.0, gap: 4.0, radius: 0.0, image: None, replace: None, label: None, help: None })) }];
+    let pills = [PillChip { start: link as u32, end: link_end as u32, icon: None, icon_anim_rate: None, icon_playback: None, image: None, bg: None, fg: None, ring: None, radius: None, pad_x: None, margin_x: None, bare: Some(Box::new(BareIcon { size: 14.0, gap: 4.0, radius: 0.0, image: None, shape: None, replace: None, label: None, help: None })) }];
     let no_wrap = [(code as u32, code_end as u32), (link as u32, link_end as u32)];
     for pill in [false, true] {
         let spec = TextInput { pills: if pill { &pills } else { &[] }, ..input(text, &no_wrap, true) };

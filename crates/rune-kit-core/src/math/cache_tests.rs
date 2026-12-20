@@ -279,6 +279,7 @@ fn math_gauge_tracks_ready_bitmap_bytes_across_insert_remove_and_clear() {
         CacheEntry::Ready(RenderedMath {
             id,
             pixels: Pixels::new(),
+            shape: None,
             width_pt: 10.0,
             height_pt: 10.0,
             baseline_pt: 8.0,
@@ -312,6 +313,7 @@ fn clear_failed_drops_only_failed_entries_and_keeps_lru_consistent() {
         CacheEntry::Ready(RenderedMath {
             id: 1,
             pixels: Pixels::new(),
+            shape: None,
             width_pt: 10.0,
             height_pt: 10.0,
             baseline_pt: 8.0,
@@ -382,6 +384,7 @@ fn math_key_separates_inline_and_display_without_prefix_alloc() {
     let mk = |id| RenderedMath {
         id,
         pixels: Pixels::new(),
+        shape: None,
         width_pt: 12.0,
         height_pt: 12.0,
         baseline_pt: 9.0,
@@ -403,6 +406,7 @@ fn ready_inline_math_does_not_mark_display_ready_or_hide_from_find() {
     let mk = |id| RenderedMath {
         id,
         pixels: Pixels::new(),
+        shape: None,
         width_pt: 12.0,
         height_pt: 12.0,
         baseline_pt: 9.0,

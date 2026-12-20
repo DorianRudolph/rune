@@ -260,6 +260,9 @@ pub struct BareIcon<P> {
     pub gap: f32,
     pub radius: f32,
     pub image: Option<P>,
+    /// Optional resolution-independent vector shape drawn via `push_shape` / Windfoil GPU outlines
+    /// instead of a rasterized `Pixels` bitmap (used by vector inline math).
+    pub shape: Option<std::sync::Arc<rune_shape::Shape>>,
     /// Set, the image takes the place of its pill's label instead of sitting before it.
     pub replace: Option<Replace>,
     /// Its name for assistive technology (`InlineIcon::label`).

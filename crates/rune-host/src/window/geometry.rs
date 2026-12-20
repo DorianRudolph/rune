@@ -38,6 +38,10 @@ pub struct WindowGeometry {
     pub maximized: bool,
     /// Whether the native window is full screen. Always `false` for adopted macOS panels.
     pub full_screen: bool,
+    /// Logical points per physical inch (`logical_pt / physical_inches`) of the display hosting
+    /// this window when reported by the OS (on macOS via `CGDisplayScreenSize` + `CGDisplayBounds`;
+    /// `None` when unavailable or on headless virtual displays).
+    pub logical_ppi: Option<f64>,
 }
 
 impl WindowGeometry {
@@ -49,7 +53,14 @@ impl WindowGeometry {
         maximized: bool,
         full_screen: bool,
     ) -> Self {
-        Self { physical_size, scale_factor, has_output, maximized, full_screen }
+        Self {
+            physical_size,
+            scale_factor,
+            has_output,
+            maximized,
+            full_screen,
+            logical_ppi: None,
+        }
     }
 }
 
@@ -58,12 +69,17 @@ impl WindowGeometry {
     /// Reads the native window now. On X11 the size is a blocking round trip to the server.
     #[doc(hidden)] pub fn sample(w: &Win) -> Self {
         let size = w.window.inner_size();
+        #[cfg(target_os = "macos")]
+        let logical_ppi = crate::platform::macos::window_logical_ppi(&w.window);
+        #[cfg(not(target_os = "macos"))]
+        let logical_ppi = None;
         WindowGeometry {
             physical_size: (size.width, size.height),
             scale_factor: w.window.scale_factor(),
             has_output: w.window.current_monitor().is_some(),
             maximized: w.is_maximized(),
             full_screen: w.is_full_screen(),
+            logical_ppi,
         }
     }
 }

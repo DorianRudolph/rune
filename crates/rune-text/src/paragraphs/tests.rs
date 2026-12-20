@@ -650,6 +650,7 @@ fn paragraphs_invalidate_when_pill_switches_to_or_resizes_replaced_image() {
             gap: 0.0,
             radius: 0.0,
             image: None,
+            shape: None,
             replace: Some(Replace { width: w, ascent: asc, descent: desc, rise: 0.0, bleed: 0.0 }),
             label: None,
             help: None,

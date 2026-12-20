@@ -641,6 +641,7 @@ fn narrow_pill_and_span_box_widths_never_force_oversized_cap_or_loop() {
             gap: 4.0,
             radius: 0.0,
             image: None,
+            shape: None,
             replace: None,
             label: None,
             help: None,

@@ -191,6 +191,29 @@ impl Display {
         }
         None
     }
+
+    /// Physical panel dimensions `(width_mm, height_mm)` in millimeters when reported by the OS.
+    ///
+    /// On macOS, queries `CGDisplayScreenSize`; returns `None` when unavailable (for example,
+    /// virtual displays without EDID), on other platforms, or for headless virtual displays.
+    pub fn physical_size_mm(&self) -> Option<(f64, f64)> {
+        #[cfg(target_os = "macos")]
+        if let Some(crate::NativeDisplayId::MacOS(id)) = self.native_id() {
+            return crate::platform::macos::display_physical_size_mm(id);
+        }
+        None
+    }
+
+    /// Logical points per physical inch (`logical_pt / physical_inches`) when reported by the OS.
+    ///
+    /// Useful for physical 100% ("actual size") rendering of PDFs or print layouts.
+    pub fn logical_ppi(&self) -> Option<f64> {
+        #[cfg(target_os = "macos")]
+        if let Some(crate::NativeDisplayId::MacOS(id)) = self.native_id() {
+            return crate::platform::macos::display_logical_ppi(id);
+        }
+        None
+    }
 }
 
 #[doc(hidden)] pub fn native_bounds_for(

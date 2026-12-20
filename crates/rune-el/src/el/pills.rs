@@ -158,7 +158,7 @@ impl El {
         if icon.is_some() {
             crate::el::used::mark_icon();
         }
-        let bare = Some(Box::new(BareIcon { size, gap, radius, image, replace: None, label, help }));
+        let bare = Some(Box::new(BareIcon { size, gap, radius, image, shape: None, replace: None, label, help }));
         t.cold.pills.insert(at, PillChip { start, end, icon, icon_anim_rate: anim_rate, icon_playback: playback, image: None, bg: None, fg: color, ring: None, radius: None, pad_x: None, margin_x: None, bare });
         self
     }
@@ -179,7 +179,10 @@ impl El {
     /// # ;
     /// ```
     pub fn inline_image(mut self, range: Range<usize>, image: InlineImage) -> Self {
-        rune_core::render_used::mark_block_image(); let Some(t) = self.static_text_mut() else { return self };
+        if image.pixels.is_some() {
+            rune_core::render_used::mark_block_image();
+        }
+        let Some(t) = self.static_text_mut() else { return self };
         let c = &t.content;
         let ok = range.start < range.end
             && range.end <= c.len()
@@ -491,7 +494,8 @@ impl El {
 /// pixels so formulas and inline pictures sit accurately on the text baseline.
 #[derive(Clone, Debug)]
 pub struct InlineImage {
-    pixels: crate::Pixels,
+    pixels: Option<crate::Pixels>,
+    shape: Option<std::sync::Arc<crate::Shape>>,
     width: f32,
     ascent: f32,
     descent: f32,
@@ -507,7 +511,14 @@ fn points(v: f32) -> f32 {
 
 impl InlineImage {
     pub fn new(pixels: crate::Pixels, width: f32, ascent: f32, descent: f32) -> Self {
-        rune_core::render_used::mark_block_image(); Self { pixels, width: points(width), ascent: points(ascent), descent: points(descent), rise: 0.0, bleed: 0.0, label: None, help: None }
+        rune_core::render_used::mark_block_image();
+        Self { pixels: Some(pixels), shape: None, width: points(width), ascent: points(ascent), descent: points(descent), rise: 0.0, bleed: 0.0, label: None, help: None }
+    }
+    /// Creates an inline replacement backed by a resolution-independent vector [`Shape`](crate::Shape)
+    /// in point coordinates (`[0, width] × [0, ascent + descent]`), drawn directly through Rune's
+    /// GPU vector / Windfoil outline pipeline at any display or canvas scale.
+    pub fn from_shape(shape: impl Into<std::sync::Arc<crate::Shape>>, width: f32, ascent: f32, descent: f32) -> Self {
+        Self { pixels: None, shape: Some(shape.into()), width: points(width), ascent: points(ascent), descent: points(descent), rise: 0.0, bleed: 0.0, label: None, help: None }
     }
     /// Shifts the image vertically relative to the text baseline in points: positive values raise
     /// the box upward above the baseline and negative values lower it below. Non-finite values
@@ -542,12 +553,13 @@ impl InlineImage {
         self
     }
     #[doc(hidden)] pub fn into_bare(self) -> BareIcon {
-        let Self { pixels, width, ascent, descent, rise, bleed, label, help } = self;
+        let Self { pixels, shape, width, ascent, descent, rise, bleed, label, help } = self;
         BareIcon {
             size: 0.0,
             gap: 0.0,
             radius: 0.0,
-            image: Some(pixels),
+            image: pixels,
+            shape,
             replace: Some(Replace { width, ascent, descent, rise, bleed }),
             label,
             help,
